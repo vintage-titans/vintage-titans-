@@ -75,6 +75,12 @@
     .modal-card h2 { margin-top:0; }
     .modal-card input { width:100%; margin:8px 0 14px; border:1px solid #ffffff55; padding:11px; color:white; background:#ffffff10; }
     .modal-buttons { display:flex; justify-content:flex-end; gap:8px; }
+    .auth-card { width:min(420px,92vw); }
+    .auth-tabs { display:flex; gap:8px; margin-bottom:12px; }
+    .auth-tabs button { flex:1; }
+    .auth-card .form-field { display:block; }
+    .auth-card input { margin:6px 0 10px; }
+    .auth-status { min-height:18px; color:#ffb7df; font-size:13px; }
 
     #callNotice { position:fixed; right:20px; bottom:20px; z-index:50; display:none; min-width:260px; padding:16px; border:1px solid var(--cyan); background:#10103b; box-shadow:8px 8px 0 #0007; }
 
@@ -90,14 +96,15 @@
     <button class="nav-icon" id="messagesButton" aria-label="Messages">✉</button>
     <button class="nav-icon" id="callButton" aria-label="Start a call">☎</button>
     <button class="nav-icon" id="musicToggle" type="button" aria-label="Stop Robert audio" title="Stop Robert audio">♪</button>
+    <button class="nav-icon" id="authButton" type="button" aria-label="Log in" title="Log in">?</button>
   </header>
 
   <div class="layout">
     <aside class="panel profile">
-      <div class="avatar">R</div>
+      <div class="avatar">?</div>
       <div>
-        <h1>Radia</h1>
-        <p class="handle">@radia15</p>
+        <h1>Guest</h1>
+        <p class="handle">@guest</p>
         <div class="stats">
           <div><strong id="followerCount">0</strong><span id="followerLabel">Followers</span></div>
           <div><strong id="followingCount">0</strong><span>Following</span></div>
@@ -164,6 +171,27 @@
 
   <div id="callNotice"></div>
 
+  <div class="modal open" id="authModal">
+    <div class="modal-card auth-card">
+      <h2 id="authTitle">Log in or create an account</h2>
+      <div class="auth-tabs">
+        <button class="action" id="loginTab" type="button">Log in</button>
+        <button class="action primary" id="signupTab" type="button">Sign up</button>
+      </div>
+      <label class="form-field" id="authNameField">Display name</label>
+      <input id="authName" placeholder="e.g. Alex">
+      <label class="form-field">Username</label>
+      <input id="authUsername" placeholder="e.g. alex15" autocomplete="username">
+      <label class="form-field">Password</label>
+      <input id="authPassword" type="password" placeholder="Password" autocomplete="current-password">
+      <div class="auth-status" id="authStatus"></div>
+      <div class="modal-buttons">
+        <button class="action" id="logoutAccount" type="button" style="display:none">Log out</button>
+        <button class="action primary" id="submitAuth" type="button">Create account</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal" id="socialLinkModal">
     <div class="modal-card">
       <h2>Link TikTok or Instagram?</h2>
@@ -183,6 +211,86 @@
   </audio>
 
   <script>
+    const authModal = document.getElementById('authModal');
+    let authMode = 'signup';
+
+    function getAccounts() {
+      try { return JSON.parse(localStorage.getItem('radiaspace.accounts') || '[]'); } catch (_) { return []; }
+    }
+
+    function getSession() {
+      try { return JSON.parse(localStorage.getItem('radiaspace.session') || 'null'); } catch (_) { return null; }
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      document.getElementById('authNameField').style.display = mode === 'signup' ? 'block' : 'none';
+      document.getElementById('authName').style.display = mode === 'signup' ? 'block' : 'none';
+      document.getElementById('submitAuth').textContent = mode === 'signup' ? 'Create account' : 'Log in';
+      document.getElementById('signupTab').classList.toggle('primary', mode === 'signup');
+      document.getElementById('loginTab').classList.toggle('primary', mode === 'login');
+      document.getElementById('authStatus').textContent = '';
+    }
+
+    function applySession(session) {
+      const loggedIn = Boolean(session);
+      document.querySelector('.profile h1').textContent = loggedIn ? session.name : 'Guest';
+      document.querySelector('.profile .handle').textContent = loggedIn ? '@' + session.username : '@guest';
+      document.querySelector('.avatar').textContent = loggedIn ? session.name[0].toUpperCase() : '?';
+      document.getElementById('authButton').textContent = loggedIn ? session.name[0].toUpperCase() : '?';
+      document.getElementById('authButton').title = loggedIn ? 'Account' : 'Log in';
+      document.getElementById('logoutAccount').style.display = loggedIn ? 'inline-block' : 'none';
+      document.getElementById('postText').placeholder = loggedIn ? 'What\'s on your mind, ' + session.username + '?' : 'Log in to post...';
+      authModal.classList.toggle('open', !loggedIn);
+      if (!loggedIn) setAuthMode('signup');
+    }
+
+    document.getElementById('signupTab').addEventListener('click', () => setAuthMode('signup'));
+    document.getElementById('loginTab').addEventListener('click', () => setAuthMode('login'));
+    document.getElementById('authButton').addEventListener('click', () => authModal.classList.add('open'));
+
+    document.getElementById('submitAuth').addEventListener('click', () => {
+      const name = document.getElementById('authName').value.trim();
+      const username = document.getElementById('authUsername').value.trim().replace(/^@/, '').replace(/[^a-z0-9_-]/gi, '').toLowerCase();
+      const password = document.getElementById('authPassword').value;
+      if (!username || !password || (authMode === 'signup' && !name)) {
+        document.getElementById('authStatus').textContent = 'Please complete all fields.';
+        return;
+      }
+      const accounts = getAccounts();
+      if (authMode === 'signup') {
+        if (accounts.some(account => account.username === username)) {
+          document.getElementById('authStatus').textContent = 'That username is already in use.';
+          return;
+        }
+        const account = {name, username, password};
+        accounts.push(account);
+        localStorage.setItem('radiaspace.accounts', JSON.stringify(accounts));
+        localStorage.setItem('radiaspace.profile', JSON.stringify({name, handle:username, avatar:'', banner:'', bio:''}));
+        localStorage.setItem('radiaspace.session', JSON.stringify({name, username}));
+      } else {
+        const account = accounts.find(item => item.username === username && item.password === password);
+        if (!account) {
+          document.getElementById('authStatus').textContent = 'Incorrect username or password.';
+          return;
+        }
+        localStorage.setItem('radiaspace.session', JSON.stringify({name:account.name, username:account.username}));
+        const existing = JSON.parse(localStorage.getItem('radiaspace.profile') || '{}');
+        localStorage.setItem('radiaspace.profile', JSON.stringify({...existing, name:account.name, handle:account.username}));
+      }
+      document.getElementById('authPassword').value = '';
+      applySession(getSession());
+      if (typeof renderProfile === 'function') renderProfile();
+    });
+
+    document.getElementById('logoutAccount').addEventListener('click', () => {
+      localStorage.removeItem('radiaspace.session');
+      applySession(null);
+    });
+
+    applySession(getSession());
+    setAuthMode('signup');
+
     const backgroundMusic = document.getElementById('backgroundMusic');
 
 
@@ -308,7 +416,8 @@
     function renderProfile() {
       const saved = JSON.parse(localStorage.getItem('radiaspace.profile') || '{}');
       if (saved.name) document.querySelector('.profile h1').textContent = saved.name;
-      document.querySelector('.profile .handle').textContent = '@radia15';
+      const session = getSession();
+      document.querySelector('.profile .handle').textContent = session ? '@' + session.username : '@guest';
       const profileInitial = saved.name ? saved.name[0] : 'R';
       document.querySelector('.avatar').innerHTML = avatarMarkup(profileInitial);
 
