@@ -50,6 +50,9 @@ header input{flex:1;max-width:400px;margin-left:auto;padding:9px 14px;border:1px
   object-fit: cover;
   object-position: center;
 }
+.avatar.clickable {
+  cursor: zoom-in;
+}
 .public-avatar {
   width: 90px;
   height: 90px;
@@ -60,6 +63,9 @@ header input{flex:1;max-width:400px;margin-left:auto;padding:9px 14px;border:1px
   display: grid;
   place-items: center;
   font-size: 32px;
+}
+.public-avatar.clickable {
+  cursor: zoom-in;
 }
 .public-avatar img {
   width: 100%;
@@ -344,6 +350,16 @@ input::placeholder {
   </div>
 </div>
 
+<div class="modal" id="profilePictureModal">
+  <div class="card" style="width:min(90vw,720px);padding:12px;text-align:center">
+    <img id="fullProfilePicture" alt="Full-size profile picture"
+         style="max-width:100%;max-height:80vh;object-fit:contain">
+    <div class="buttons">
+      <button class="action" id="closeProfilePicture" type="button">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="friendsModal">
   <div class="card">
     <h2 id="friendsTitle">Friends</h2>
@@ -489,12 +505,33 @@ function updateProfile() {
   if (profile.avatarUrl) {
     avatar.innerHTML =
       `<img src="${profile.avatarUrl}" alt="Profile picture">`;
+    avatar.classList.add('clickable');
   } else {
     avatar.textContent = account ? '👤' : '☎';
+    avatar.classList.remove('clickable');
   }
 
   if (account?.handle) connectCallSocket(account.handle);
 }
+
+$('profileAvatarDisplay').onclick = () => {
+  const account = read(KEYS.account, null);
+  const avatarUrl = account?.profile?.avatarUrl;
+  if (!avatarUrl) return;
+
+  $('fullProfilePicture').src = avatarUrl;
+  $('profilePictureModal').classList.add('open');
+};
+
+$('closeProfilePicture').onclick = () => {
+  $('profilePictureModal').classList.remove('open');
+};
+
+$('profilePictureModal').onclick = event => {
+  if (event.target === $('profilePictureModal')) {
+    $('profilePictureModal').classList.remove('open');
+  }
+};
 
 function connectCallSocket(handle) {
   if (!window.io || callSocket?.connected) return;
@@ -1416,6 +1453,13 @@ function openPublicProfile(handle) {
   $('publicProfileAvatar').innerHTML = profile.avatarUrl
     ? `<img src="${profile.avatarUrl}" alt="@${handle} profile picture">`
     : '👤';
+  $('publicProfileAvatar').classList.toggle('clickable', Boolean(profile.avatarUrl));
+  $('publicProfileAvatar').onclick = profile.avatarUrl
+    ? () => {
+        $('fullProfilePicture').src = profile.avatarUrl;
+        $('profilePictureModal').classList.add('open');
+      }
+    : null;
   $('publicProfileBio').textContent =
     profile.bio || 'No bio yet.';
   $('publicProfileModal').classList.add('open');
@@ -1491,6 +1535,41 @@ function addFriend(handle) {
   renderFriendList();
 }
 
+function similarityScore(value, query) {
+  const left = String(value || '').toLowerCase().replace(/^@/, '');
+  const right = String(query || '').toLowerCase().replace(/^@/, '');
+  if (!right) return 0;
+  if (left.includes(right)) return 1;
+
+  const matrix = Array.from({ length: left.length + 1 }, () =>
+    Array(right.length + 1).fill(0)
+  );
+
+  for (let i = 0; i <= left.length; i++) matrix[i][0] = i;
+  for (let j = 0; j <= right.length; j++) matrix[0][j] = j;
+
+  for (let i = 1; i <= left.length; i++) {
+    for (let j = 1; j <= right.length; j++) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      matrix[i][j] = Math.min(
+        matrix[i - 1][j] + 1,
+        matrix[i][j - 1] + 1,
+        matrix[i - 1][j - 1] + cost
+      );
+    }
+  }
+
+  const distance = matrix[left.length][right.length];
+  return 1 - distance / Math.max(left.length, right.length, 1);
+}
+
+function accountMatchScore(account, query) {
+  return Math.max(
+    similarityScore(account.name, query),
+    similarityScore(account.handle, query)
+  );
+}
+
 function searchHeaderAccounts() {
   const query = $('search').value.trim().toLowerCase().replace(/^@/, '');
   if (!query) {
@@ -1498,20 +1577,9 @@ function searchHeaderAccounts() {
     return;
   }
 
-  const accounts = read(KEYS.accounts, {});
-  const matches = Object.values(accounts).filter(account => {
-    const haystack =
-      `${account.name || ''} ${account.handle}`.toLowerCase();
-    return haystack.includes(query);
-  });
-
-  if (matches.length) {
-    openFriends('friend');
-    $('friendSearch').value = query;
-    renderFriends();
-  } else {
-    renderPosts();
-  }
+  openFriends('friend');
+  $('friendSearch').value = query;
+  renderFriends();
 }
 
 function openFriends(mode) {
@@ -1536,16 +1604,29 @@ function openFriends(mode) {
 function renderFriends() {
   const container = $('friendsList');
   const query = $('friendSearch').value.trim().toLowerCase().replace(/^@/, '');
-  const friends = getFriends().filter(friend => {
+  const allFriends = getFriends();
+  const allAccounts = getDiscoverableAccounts();
+  const friends = allFriends.filter(friend => {
     const haystack =
       `${friend.name || ''} ${friend.handle}`.toLowerCase();
     return haystack.includes(query);
   });
-  const discoverable = getDiscoverableAccounts().filter(friend => {
+  const discoverable = allAccounts.filter(friend => {
     const haystack =
       `${friend.name || ''} ${friend.handle}`.toLowerCase();
     return haystack.includes(query);
   });
+  const fuzzySuggestions = query
+    ? allAccounts
+        .map(friend => ({
+          friend,
+          score: accountMatchScore(friend, query)
+        }))
+        .filter(item => item.score >= 0.45)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 5)
+        .map(item => item.friend)
+    : [];
 
   container.replaceChildren();
 
@@ -1634,7 +1715,33 @@ function renderFriends() {
     });
   }
 
-  if (!friends.length && !discoverable.length) {
+  const suggestions = fuzzySuggestions.filter(
+    friend => !discoverable.some(item => item.handle === friend.handle)
+  );
+
+  if (suggestions.length) {
+    const heading = document.createElement('h3');
+    heading.textContent = 'Did you mean';
+    container.append(heading);
+
+    suggestions.forEach(friend => {
+      const row = document.createElement('div');
+      row.className = 'friend-row';
+
+      const name = document.createElement('span');
+      name.textContent = `${friend.name || friend.handle} (@${friend.handle})`;
+
+      const add = document.createElement('button');
+      add.className = 'action';
+      add.textContent = 'Add friend';
+      add.onclick = () => addFriend(friend.handle);
+
+      row.append(name, add);
+      container.append(row);
+    });
+  }
+
+  if (!friends.length && !discoverable.length && !suggestions.length) {
     container.textContent = query
       ? 'No matching accounts found.'
       : 'No friends or accounts available yet.';
