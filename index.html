@@ -211,7 +211,8 @@ input::placeholder {
 
 <header>
   <div class="logo">VINTAGE <span>TITANS</span></div>
-  <input id="search" placeholder="Search posts or friends..." aria-label="Search posts or friends">
+  <input id="search" placeholder="Search posts..." aria-label="Search posts">
+  <button class="icon-button" id="headerFindFriends" type="button" title="Find friends">Find friends</button>
   <button class="icon-button" id="accountButton" type="button" title="Account">Account</button>
   <button class="icon-button" id="musicToggle" type="button" title="Music">♪</button>
   <button class="icon-button" id="callButton" type="button"
@@ -1724,15 +1725,7 @@ function accountMatchScore(account, query) {
 }
 
 function searchHeaderAccounts() {
-  const query = $('search').value.trim().toLowerCase().replace(/^@/, '');
-  if (!query) {
-    renderPosts();
-    return;
-  }
-
-  openFriends('friend');
-  $('friendSearch').value = query;
-  renderFriends();
+  renderPosts();
 }
 
 function openFriends(mode) {
@@ -1764,15 +1757,27 @@ function renderFriends() {
   const query = $('friendSearch').value.trim().toLowerCase().replace(/^@/, '');
   const allFriends = getFriends();
   const allAccounts = getDiscoverableAccounts();
+  const normalizeSearch = value =>
+    String(value || '')
+      .toLowerCase()
+      .replace(/^@/, '')
+      .replace(/[\s_-]+/g, '');
+  const normalizedQuery = normalizeSearch(query);
   const friends = allFriends.filter(friend => {
-    const haystack =
-      `${friend.name || ''} ${friend.handle}`.toLowerCase();
-    return haystack.includes(query);
+    const name = normalizeSearch(friend.name);
+    const handle = normalizeSearch(friend.handle);
+    return name.includes(normalizedQuery) ||
+      handle.includes(normalizedQuery) ||
+      similarityScore(friend.name, query) >= 0.45 ||
+      similarityScore(friend.handle, query) >= 0.45;
   });
   const discoverable = allAccounts.filter(friend => {
-    const haystack =
-      `${friend.name || ''} ${friend.handle}`.toLowerCase();
-    return haystack.includes(query);
+    const name = normalizeSearch(friend.name);
+    const handle = normalizeSearch(friend.handle);
+    return name.includes(normalizedQuery) ||
+      handle.includes(normalizedQuery) ||
+      similarityScore(friend.name, query) >= 0.45 ||
+      similarityScore(friend.handle, query) >= 0.45;
   });
   const fuzzySuggestions = query
     ? allAccounts
@@ -1780,9 +1785,9 @@ function renderFriends() {
           friend,
           score: accountMatchScore(friend, query)
         }))
-        .filter(item => item.score >= 0.45)
+        .filter(item => item.score >= 0.35)
         .sort((a, b) => b.score - a.score)
-        .slice(0, 5)
+        .slice(0, 8)
         .map(item => item.friend)
     : [];
 
@@ -1912,6 +1917,7 @@ $('callButton').onclick = () => openFriends('call');
 $('addChat').onclick = () => openFriends('chat');
 $('createGroup').onclick = () => openFriends('group');
 $('findFriends').onclick = refreshFindFriends;
+$('headerFindFriends').onclick = refreshFindFriends;
 $('browserAddFriend').onclick = () => {
   const target = prompt("Friend's TikTok username or handle:");
   if (!target?.trim()) return;
