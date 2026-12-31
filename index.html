@@ -344,6 +344,7 @@ input::placeholder {
     <p id="publicProfileBio"></p>
 
     <div class="buttons">
+      <button class="action" id="messageUser" type="button">Message</button>
       <button class="action" id="callUser" type="button">☎ Call</button>
       <button class="action" id="closePublicProfile" type="button">Close</button>
     </div>
@@ -355,6 +356,8 @@ input::placeholder {
     <img id="fullProfilePicture" alt="Full-size profile picture"
          style="max-width:100%;max-height:80vh;object-fit:contain">
     <div class="buttons">
+      <button class="action" id="fullProfileMessage" type="button">Message</button>
+      <button class="action" id="fullProfileCall" type="button">☎ Call</button>
       <button class="action" id="closeProfilePicture" type="button">Close</button>
     </div>
   </div>
@@ -584,13 +587,45 @@ $('profileAvatarDisplay').onclick = () => {
   const avatarUrl = account?.profile?.avatarUrl;
   if (!avatarUrl) return;
 
-  $('fullProfilePicture').src = avatarUrl;
-  $('profilePictureModal').classList.add('open');
+  openFullProfilePicture(avatarUrl, account.handle);
 };
 
 $('closeProfilePicture').onclick = () => {
   $('profilePictureModal').classList.remove('open');
 };
+
+function openFullProfilePicture(avatarUrl, handle) {
+  $('fullProfilePicture').src = avatarUrl;
+  const isOwnProfile = handle === accountHandle();
+  $('fullProfileMessage').classList.toggle('hidden', isOwnProfile);
+  $('fullProfileCall').classList.toggle('hidden', isOwnProfile);
+
+  if (isOwnProfile) {
+    $('profilePictureModal').classList.add('open');
+    return;
+  }
+
+  $('fullProfileMessage').onclick = () => {
+    $('profilePictureModal').classList.remove('open');
+    const text = prompt(`Message @${handle}:`);
+    if (!text?.trim()) return;
+
+    const chats = read(KEYS.chats, []);
+    chats.push({
+      from: accountHandle(),
+      with: handle,
+      message: text.trim(),
+      createdAt: Date.now()
+    });
+    write(KEYS.chats, chats);
+    renderChats();
+  };
+  $('fullProfileCall').onclick = () => {
+    $('profilePictureModal').classList.remove('open');
+    startVoiceCall(handle);
+  };
+  $('profilePictureModal').classList.add('open');
+}
 
 $('profilePictureModal').onclick = event => {
   if (event.target === $('profilePictureModal')) {
@@ -1523,13 +1558,28 @@ function openPublicProfile(handle) {
   $('publicProfileAvatar').classList.toggle('clickable', Boolean(profile.avatarUrl));
   $('publicProfileAvatar').onclick = profile.avatarUrl
     ? () => {
-        $('fullProfilePicture').src = profile.avatarUrl;
-        $('profilePictureModal').classList.add('open');
+        openFullProfilePicture(profile.avatarUrl, handle);
       }
     : null;
   $('publicProfileBio').textContent =
     profile.bio || 'No bio yet.';
   $('publicProfileModal').classList.add('open');
+
+  $('messageUser').onclick = () => {
+    const text = prompt(`Message @${handle}:`);
+    if (!text?.trim()) return;
+
+    const chats = read(KEYS.chats, []);
+    chats.push({
+      from: accountHandle(),
+      with: handle,
+      message: text.trim(),
+      createdAt: Date.now()
+    });
+    write(KEYS.chats, chats);
+    renderChats();
+    $('publicProfileModal').classList.remove('open');
+  };
 
   $('callUser').onclick = () => {
     $('publicProfileModal').classList.remove('open');
