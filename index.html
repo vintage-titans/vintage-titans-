@@ -389,6 +389,7 @@ input::placeholder {
     </label>
     <button class="action" id="browserAddFriend" type="button">Add friend by handle</button>
     <button class="action" id="retrySharedData" type="button">Refresh accounts</button>
+    <button class="action" id="changeApiServer" type="button">Change server</button>
     <div class="status" id="friendStatus">Checking accounts...</div>
     <div id="friendsList"></div>
     <div id="groupMemberControls" class="buttons hidden">
@@ -466,8 +467,9 @@ let groupCallPeers = new Map();
 let groupCallRoom = '';
 let musicFallback = null;
 let sharedAccountsReady = false;
+const configuredApiBase = localStorage.getItem('vtApiBase') || '';
 const API_BASE = window.location.protocol === 'file:'
-  ? 'http://localhost:3000'
+  ? configuredApiBase || 'http://localhost:3000'
   : window.location.origin;
 
 async function apiRequest(url, options = {}) {
@@ -490,6 +492,11 @@ async function apiRequest(url, options = {}) {
   return response.json();
 }
 
+function makeId() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 function setFriendStatus(message) {
   const status = $('friendStatus');
   if (status) status.textContent = message;
@@ -509,6 +516,15 @@ async function checkBackend() {
     setFriendStatus(`Cannot reach server: ${error.message}`);
     return false;
   }
+}
+
+function setApiServerUrl() {
+  const current = localStorage.getItem('vtApiBase') || 'http://localhost:3000';
+  const value = prompt('Backend server URL:', current);
+  if (!value?.trim()) return;
+
+  localStorage.setItem('vtApiBase', value.trim().replace(/\/+$/, ''));
+  location.reload();
 }
 
 async function testFriendDiscovery() {
@@ -621,7 +637,6 @@ async function syncAccountToServer(account) {
       method: 'POST',
       body: JSON.stringify(account)
     });
-    await loadSharedAccounts();
   } catch (error) {
     console.warn('Could not sync account:', error);
     throw error;
@@ -1096,6 +1111,8 @@ function renderPosts() {
   }
 
   visiblePosts.forEach(post => {
+      post.authorHandle = normalizeHandle(post.authorHandle || '');
+      post.authorName = String(post.authorName || `@${post.authorHandle}`);
       const article = document.createElement('article');
       article.className = 'panel post';
 
@@ -1322,11 +1339,14 @@ async function publishPost() {
   }
 
   const account = read(KEYS.account);
-  const storedPosts = read(KEYS.posts, []);
-  const posts = Array.isArray(storedPosts) ? storedPosts : [];
-
+  if (!account?.handle) {
+    setAuthMode('signup');
+    $('authModal').classList.add('open');
+    alert('Create or log in before posting.');
+    return;
+  }
   const post = {
-    id: crypto.randomUUID(),
+    id: makeId(),
     authorName: account.name,
     authorHandle: account.handle,
     text,
@@ -1337,6 +1357,9 @@ async function publishPost() {
     createdAt: Date.now()
   };
 
+  $('postButton').disabled = true;
+  $('postButton').textContent = 'Posting...';
+
   try {
     await ensureAccountSynced();
     const savedPost = await apiRequest('/api/posts', {
@@ -1345,15 +1368,17 @@ async function publishPost() {
     });
 
     post.id = savedPost.id;
-    posts.push(post);
-    write(KEYS.posts, posts);
     await loadSharedPosts();
   } catch (error) {
     console.warn('Could not sync post:', error);
     alert(`Post could not be shared: ${error.message}`);
+    $('postButton').disabled = false;
+    $('postButton').textContent = 'Post';
     return;
   }
 
+  $('postButton').disabled = false;
+  $('postButton').textContent = 'Post';
   pendingMedia = [];
   $('postText').value = '';
   $('photoButton').textContent = 'Media';
@@ -1933,6 +1958,7 @@ $('retrySharedData').onclick = async () => {
   await loadSharedPosts();
   await testFriendDiscovery();
 };
+$('changeApiServer').onclick = setApiServerUrl;
 
 function renderFriends() {
   const container = $('friendsList');
