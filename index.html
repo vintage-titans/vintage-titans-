@@ -462,6 +462,14 @@ async function apiRequest(url, options = {}) {
 
 async function loadSharedAccounts() {
   try {
+    const currentAccount = read(KEYS.account, null);
+    if (currentAccount?.handle) {
+      await apiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify(currentAccount)
+      });
+    }
+
     const accounts = await apiRequest('/api/accounts');
     const localAccounts = read(KEYS.accounts, {});
 
@@ -1597,8 +1605,11 @@ async function addFriend(handle) {
     });
   } catch (error) {
     console.warn('Could not sync friend:', error);
+    alert(`Could not add @${handle}: ${error.message}`);
+    return;
   }
 
+  await loadSharedAccounts();
   renderFriends();
   renderFriendList();
 }
