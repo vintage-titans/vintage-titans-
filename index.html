@@ -441,6 +441,62 @@ let callConnected = false;
 let groupCallPeers = new Map();
 let groupCallRoom = '';
 let musicFallback = null;
+let sharedAccountsReady = false;
+
+async function apiRequest(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    }
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || 'The server request failed.');
+  }
+
+  return response.json();
+}
+
+async function loadSharedAccounts() {
+  try {
+    const accounts = await apiRequest('/api/accounts');
+    const localAccounts = read(KEYS.accounts, {});
+
+    accounts.forEach(account => {
+      localAccounts[account.handle] = account;
+    });
+    write(KEYS.accounts, localAccounts);
+    sharedAccountsReady = true;
+
+    const current = accountHandle();
+    if (current) {
+      const friendHandles = await apiRequest(`/api/friends/${encodeURIComponent(current)}`);
+      const localFriends = read(KEYS.friends, {});
+      localFriends[current] = friendHandles;
+      write(KEYS.friends, localFriends);
+    }
+  } catch (error) {
+    console.warn('Shared account discovery unavailable:', error);
+  }
+
+  renderFriends();
+  renderFriendList();
+}
+
+async function syncAccountToServer(account) {
+  try {
+    await apiRequest('/api/accounts', {
+      method: 'POST',
+      body: JSON.stringify(account)
+    });
+    await loadSharedAccounts();
+  } catch (error) {
+    console.warn('Could not sync account:', error);
+  }
+}
 
 function read(key, fallback) {
   try {
@@ -821,6 +877,7 @@ async function submitAccount() {
   $('authModal').classList.remove('open');
   updateProfile();
   renderPosts();
+  syncAccountToServer(accounts[handle]);
   return account;
 }
 
@@ -1366,6 +1423,7 @@ $('saveProfile').onclick = async () => {
   accounts[account.handle] = account;
   write(KEYS.accounts, accounts);
 
+  syncAccountToServer(account);
   updateProfile();
   $('profileModal').classList.remove('open');
   alert('Profile saved.');
@@ -1517,7 +1575,7 @@ function renderFriendList() {
   });
 }
 
-function addFriend(handle) {
+async function addFriend(handle) {
   const current = accountHandle();
   if (!current) return;
 
@@ -1531,6 +1589,16 @@ function addFriend(handle) {
   friendHandles[current] = currentFriends;
   friendHandles[handle] = theirFriends;
   write(KEYS.friends, friendHandles);
+
+  try {
+    await apiRequest('/api/friends', {
+      method: 'POST',
+      body: JSON.stringify({ from: current, to: handle })
+    });
+  } catch (error) {
+    console.warn('Could not sync friend:', error);
+  }
+
   renderFriends();
   renderFriendList();
 }
@@ -1743,8 +1811,8 @@ function renderFriends() {
 
   if (!friends.length && !discoverable.length && !suggestions.length) {
     container.textContent = query
-      ? 'No matching accounts found.'
-      : 'No friends or accounts available yet.';
+      ? 'No matching accounts found. Make sure your friend created an account and the backend is running.'
+      : 'No friends or accounts available yet. Make sure accounts are created on the running backend.';
   }
 }
 
@@ -1851,6 +1919,7 @@ renderPosts();
 renderChats();
 renderGroups();
 renderFriendList();
+loadSharedAccounts();
 setAuthMode('signup');
 </script>
 </body>
