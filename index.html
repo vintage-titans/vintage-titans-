@@ -486,7 +486,10 @@ async function apiRequest(url, options = {}) {
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || 'The server request failed.');
+    throw new Error(
+      body.error ||
+      `Server request failed (${response.status} ${response.statusText}).`
+    );
   }
 
   return response.json();
@@ -530,6 +533,12 @@ function setApiServerUrl() {
 async function testFriendDiscovery() {
   try {
     const accounts = await apiRequest('/api/accounts');
+    const localAccounts = read(KEYS.accounts, {});
+    accounts.forEach(account => {
+      localAccounts[account.handle] = account;
+    });
+    write(KEYS.accounts, localAccounts);
+    renderFriends();
     setFriendStatus(
       accounts.length
         ? `Server found ${accounts.length} account(s).`
@@ -1055,6 +1064,7 @@ async function submitAccount() {
   updateProfile();
   renderPosts();
   await syncAccountToServer(accounts[handle]);
+  await loadSharedAccounts();
   return account;
 }
 
@@ -1371,7 +1381,9 @@ async function publishPost() {
     await loadSharedPosts();
   } catch (error) {
     console.warn('Could not sync post:', error);
-    alert(`Post could not be shared: ${error.message}`);
+    const message = `Post could not be shared: ${error.message}`;
+    setFriendStatus(message);
+    alert(message);
     $('postButton').disabled = false;
     $('postButton').textContent = 'Post';
     return;
@@ -1879,7 +1891,9 @@ async function addFriend(handle) {
     });
   } catch (error) {
     console.warn('Could not sync friend:', error);
-    alert(`Could not add @${handle}: ${error.message}`);
+    const message = `Could not add @${handle}: ${error.message}`;
+    setFriendStatus(message);
+    alert(message);
     return;
   }
 
