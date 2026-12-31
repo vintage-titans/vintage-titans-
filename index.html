@@ -366,6 +366,7 @@ input::placeholder {
     <label>Search friends
       <input id="friendSearch" placeholder="@username or display name">
     </label>
+    <button class="action" id="browserAddFriend" type="button">Add friend by handle</button>
     <div id="friendsList"></div>
     <div id="groupMemberControls" class="buttons hidden">
       <input id="groupName" placeholder="Group name">
@@ -1833,6 +1834,11 @@ $('callButton').onclick = () => openFriends('call');
 $('addChat').onclick = () => openFriends('chat');
 $('createGroup').onclick = () => openFriends('group');
 $('findFriends').onclick = () => openFriends('friend');
+$('browserAddFriend').onclick = () => {
+  const target = prompt("Friend's TikTok username or handle:");
+  if (!target?.trim()) return;
+  addFriend(target.trim().replace(/^@/, '').toLower());
+};
 
 $('closeFriends').onclick = () => {
   $('friendsModal').classList.remove('open');
