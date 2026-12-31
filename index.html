@@ -498,6 +498,16 @@ async function loadSharedAccounts() {
   renderFriendList();
 }
 
+async function loadSharedPosts() {
+  try {
+    const posts = await apiRequest('/api/posts');
+    write(KEYS.posts, posts);
+    renderPosts();
+  } catch (error) {
+    console.warn('Shared posts unavailable:', error);
+  }
+}
+
 async function syncAccountToServer(account) {
   try {
     await apiRequest('/api/accounts', {
@@ -1030,6 +1040,10 @@ function renderPosts() {
 
         write(KEYS.posts, posts);
         renderPosts();
+
+        apiRequest(`/api/posts/${encodeURIComponent(post.id)}`, {
+          method: 'DELETE'
+        }).catch(error => console.warn('Could not delete shared post:', error));
       };
 
       const comment = document.createElement('button');
@@ -1171,11 +1185,20 @@ function publishPost() {
 
   write(KEYS.posts, posts);
 
+  apiRequest('/api/posts', {
+    method: 'POST',
+    body: JSON.stringify(posts[posts.length - 1])
+  }).catch(error => {
+    console.warn('Could not sync post:', error);
+  });
+
   pendingMedia = [];
   $('postText').value = '';
   $('photoButton').textContent = 'Media';
   renderPosts();
 }
+
+setInterval(loadSharedPosts, 10000);
 
 function renderChats() {
   const chats = read(KEYS.chats, []);
@@ -1731,6 +1754,11 @@ function openFriends(mode) {
   $('friendsModal').classList.add('open');
 }
 
+async function refreshFindFriends() {
+  await loadSharedAccounts();
+  openFriends('friend');
+}
+
 function renderFriends() {
   const container = $('friendsList');
   const query = $('friendSearch').value.trim().toLowerCase().replace(/^@/, '');
@@ -1883,7 +1911,7 @@ $('friendSearch').oninput = renderFriends;
 $('callButton').onclick = () => openFriends('call');
 $('addChat').onclick = () => openFriends('chat');
 $('createGroup').onclick = () => openFriends('group');
-$('findFriends').onclick = () => openFriends('friend');
+$('findFriends').onclick = refreshFindFriends;
 $('browserAddFriend').onclick = () => {
   const target = prompt("Friend's TikTok username or handle:");
   if (!target?.trim()) return;
@@ -1987,6 +2015,7 @@ renderChats();
 renderGroups();
 renderFriendList();
 loadSharedAccounts();
+loadSharedPosts();
 setAuthMode('signup');
 </script>
 </body>
