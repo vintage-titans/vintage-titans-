@@ -542,8 +542,6 @@ async function loadSharedPosts() {
     const container = $('posts');
     container.textContent = `Could not load posts: ${error.message}`;
   }
-
-  $('refreshFeed').onclick = loadSharedPosts;
 }
 
 async function syncAccountToServer(account) {
@@ -556,6 +554,8 @@ async function syncAccountToServer(account) {
   } catch (error) {
     console.warn('Could not sync account:', error);
   }
+
+  $('refreshFeed').onclick = loadSharedPosts;
 }
 
 function read(key, fallback) {
@@ -1001,7 +1001,10 @@ function createMediaElement(media) {
 function renderPosts() {
   const container = $('posts');
   const search = $('search').value.toLowerCase();
-  const posts = read(KEYS.posts, []);
+  const storedPosts = read(KEYS.posts, []);
+  const posts = Array.isArray(storedPosts)
+    ? storedPosts.filter(post => post && typeof post === 'object')
+    : [];
 
   container.replaceChildren();
 
@@ -1075,7 +1078,9 @@ function renderPosts() {
       }
 
       (post.media || []).forEach(media => {
-        article.append(createMediaElement(media));
+        if (media?.url && media?.type) {
+          article.append(createMediaElement(media));
+        }
       });
 
       const actions = document.createElement('div');
@@ -1092,7 +1097,7 @@ function renderPosts() {
         const account = read(KEYS.account);
         const posts = read(KEYS.posts, []);
 
-        posts.push({
+        const repostPost = {
           id: crypto.randomUUID(),
           authorName: account.name,
           authorHandle: account.handle,
@@ -1103,15 +1108,18 @@ function renderPosts() {
           },
           media: [],
           comments: [],
+          likes: [],
           createdAt: Date.now()
-        });
+        };
 
+        posts.push(repostPost);
         write(KEYS.posts, posts);
-        renderPosts();
-
-        apiRequest(`/api/posts/${encodeURIComponent(post.id)}`, {
-          method: 'DELETE'
-        }).catch(error => console.warn('Could not delete shared post:', error));
+        apiRequest('/api/posts', {
+          method: 'POST',
+          body: JSON.stringify(repostPost)
+        })
+          .then(loadSharedPosts)
+          .catch(error => alert(`Repost could not be shared: ${error.message}`));
       };
 
       const comment = document.createElement('button');
@@ -1140,11 +1148,12 @@ function renderPosts() {
       };
 
       const like = document.createElement('button');
-      const liked = (post.likes || []).includes(accountHandle());
+      post.likes ||= [];
+      const liked = post.likes.includes(accountHandle());
 
       like.textContent = liked
         ? `Unlike (${post.likes.length})`
-        : `Like (${post.likes?.length || 0})`;
+        : `Like (${post.likes.length})`;
 
       like.onclick = () => {
         if (!accountHandle()) {
@@ -1188,7 +1197,11 @@ function renderPosts() {
 
           const remaining = posts.filter(item => item.id !== post.id);
           write(KEYS.posts, remaining);
-          renderPosts();
+          apiRequest(`/api/posts/${encodeURIComponent(post.id)}`, {
+            method: 'DELETE'
+          })
+            .then(loadSharedPosts)
+            .catch(error => alert(`Post could not be deleted: ${error.message}`));
         };
 
         actions.append(edit, remove);
@@ -1198,7 +1211,8 @@ function renderPosts() {
 
       (post.comments || []).forEach(item => {
         const comment = document.createElement('p');
-        comment.textContent = `@${item.authorHandle}: ${item.text}`;
+        comment.textContent =
+          `@${item?.authorHandle || 'unknown'}: ${item?.text || ''}`;
         article.append(comment);
       });
 
