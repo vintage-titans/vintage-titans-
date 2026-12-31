@@ -40,6 +40,19 @@ header input{flex:1;max-width:400px;margin-left:auto;padding:9px 14px;border:1px
   text-shadow: none;
 }
 .layout{max-width:1120px;margin:24px auto;padding:0 16px;display:grid;grid-template-columns:230px 1fr 240px;gap:16px}
+.feed-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 8px;
+}
+.feed-heading h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.feed-heading button {
+  padding: 7px 12px;
+}
 .panel{border:2px ridge #61d7ff;background:linear-gradient(135deg,#102949ee,#020817f5);box-shadow:inset 1px 1px #ffffff55,5px 5px #000b}
 .profile{text-align:center;padding:20px}
 .avatar{width:110px;height:110px;margin:auto;border:3px ridge #61d7ff;border-radius:50%;display:grid;place-items:center;font-size:40px;overflow:hidden;background:linear-gradient(135deg,#2563eb,#61d7ff)}
@@ -238,6 +251,10 @@ input::placeholder {
         <button class="action" id="photoButton" type="button">Media</button>
         <button class="action primary" id="postButton" type="button">Post</button>
       </div>
+    </div>
+    <div class="feed-heading">
+      <h2>Everyone's posts</h2>
+      <button class="action" id="refreshFeed" type="button">Refresh</button>
     </div>
     <div id="posts"></div>
   </section>
@@ -499,6 +516,11 @@ async function loadSharedAccounts() {
   renderFriendList();
 }
 
+async function loadFeedOnAccountReady() {
+  await loadSharedAccounts();
+  await loadSharedPosts();
+}
+
 async function loadSharedPosts() {
   try {
     const posts = await apiRequest('/api/posts');
@@ -507,6 +529,8 @@ async function loadSharedPosts() {
   } catch (error) {
     console.warn('Shared posts unavailable:', error);
   }
+
+  $('refreshFeed').onclick = loadSharedPosts;
 }
 
 async function syncAccountToServer(account) {
@@ -967,6 +991,11 @@ function renderPosts() {
   const posts = read(KEYS.posts, []);
 
   container.replaceChildren();
+
+  if (!posts.length) {
+    container.textContent = 'No posts yet.';
+    return;
+  }
 
   posts
     .filter(post => {
@@ -2020,8 +2049,7 @@ renderPosts();
 renderChats();
 renderGroups();
 renderFriendList();
-loadSharedAccounts();
-loadSharedPosts();
+loadFeedOnAccountReady();
 setAuthMode('signup');
 </script>
 </body>
