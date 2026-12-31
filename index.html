@@ -544,6 +544,14 @@ async function loadSharedPosts() {
   }
 }
 
+async function ensureAccountSynced() {
+  const account = read(KEYS.account, null);
+  if (!account?.handle) {
+    throw new Error('Create or log in to an account first.');
+  }
+  await syncAccountToServer(account);
+}
+
 async function syncAccountToServer(account) {
   try {
     await apiRequest('/api/accounts', {
@@ -553,9 +561,8 @@ async function syncAccountToServer(account) {
     await loadSharedAccounts();
   } catch (error) {
     console.warn('Could not sync account:', error);
+    throw error;
   }
-
-  $('refreshFeed').onclick = loadSharedPosts;
 }
 
 function read(key, fallback) {
@@ -1192,16 +1199,17 @@ function renderPosts() {
 
         const remove = document.createElement('button');
         remove.textContent = 'Delete';
-        remove.onclick = () => {
+        remove.onclick = async () => {
           if (!confirm('Are you sure? 😞')) return;
 
-          const remaining = posts.filter(item => item.id !== post.id);
-          write(KEYS.posts, remaining);
-          apiRequest(`/api/posts/${encodeURIComponent(post.id)}`, {
-            method: 'DELETE'
-          })
-            .then(loadSharedPosts)
-            .catch(error => alert(`Post could not be deleted: ${error.message}`));
+          try {
+            await apiRequest(`/api/posts/${encodeURIComponent(post.id)}?handle=${encodeURIComponent(accountHandle())}`, {
+              method: 'DELETE'
+            });
+            await loadSharedPosts();
+          } catch (error) {
+            alert(`Post could not be deleted: ${error.message}`);
+          }
         };
 
         actions.append(edit, remove);
@@ -1237,7 +1245,7 @@ function readMedia(files) {
   );
 }
 
-function publishPost() {
+async function publishPost() {
   const text = $('postText').value.trim();
 
   if (!accountHandle()) {
@@ -1253,7 +1261,7 @@ function publishPost() {
   const account = read(KEYS.account);
   const posts = read(KEYS.posts, []);
 
-  posts.push({
+  const post = {
     id: crypto.randomUUID(),
     authorName: account.name,
     authorHandle: account.handle,
@@ -1263,19 +1271,24 @@ function publishPost() {
     likes: [],
     repostOf: null,
     createdAt: Date.now()
-  });
+  };
 
-  write(KEYS.posts, posts);
-
-  apiRequest('/api/posts', {
-    method: 'POST',
-    body: JSON.stringify(posts[posts.length - 1])
-  })
-    .then(loadSharedPosts)
-    .catch(error => {
-      console.warn('Could not sync post:', error);
-      alert(`Post could not be shared: ${error.message}`);
+  try {
+    await ensureAccountSynced();
+    const savedPost = await apiRequest('/api/posts', {
+      method: 'POST',
+      body: JSON.stringify(post)
     });
+
+    post.id = savedPost.id;
+    posts.push(post);
+    write(KEYS.posts, posts);
+    await loadSharedPosts();
+  } catch (error) {
+    console.warn('Could not sync post:', error);
+    alert(`Post could not be shared: ${error.message}`);
+    return;
+  }
 
   pendingMedia = [];
   $('postText').value = '';
@@ -2104,6 +2117,7 @@ renderPosts();
 renderChats();
 renderGroups();
 renderFriendList();
+$('refreshFeed').onclick = loadSharedPosts;
 loadFeedOnAccountReady();
 setAuthMode('signup');
 </script>
