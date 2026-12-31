@@ -388,6 +388,8 @@ input::placeholder {
       <input id="friendSearch" placeholder="@username or display name">
     </label>
     <button class="action" id="browserAddFriend" type="button">Add friend by handle</button>
+    <button class="action" id="retrySharedData" type="button">Refresh accounts</button>
+    <div class="status" id="friendStatus">Checking accounts...</div>
     <div id="friendsList"></div>
     <div id="groupMemberControls" class="buttons hidden">
       <input id="groupName" placeholder="Group name">
@@ -464,9 +466,15 @@ let groupCallPeers = new Map();
 let groupCallRoom = '';
 let musicFallback = null;
 let sharedAccountsReady = false;
+const API_BASE = window.location.protocol === 'file:'
+  ? 'http://localhost:3000'
+  : window.location.origin;
 
 async function apiRequest(url, options = {}) {
-  const response = await fetch(url, {
+  const requestUrl = url.startsWith('http')
+    ? url
+    : `${API_BASE}${url.startsWith('/') ? url : `/${url}`}`;
+  const response = await fetch(requestUrl, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -482,8 +490,48 @@ async function apiRequest(url, options = {}) {
   return response.json();
 }
 
+function setFriendStatus(message) {
+  const status = $('friendStatus');
+  if (status) status.textContent = message;
+}
+
+async function checkBackend() {
+  try {
+    const health = await apiRequest('/health');
+    const debug = await apiRequest('/api/debug');
+    setFriendStatus(
+      health?.ok
+        ? `Server connected: ${debug.accounts} account(s), ${debug.posts} post(s).`
+        : 'Server responded unexpectedly.'
+    );
+    return true;
+  } catch (error) {
+    setFriendStatus(`Cannot reach server: ${error.message}`);
+    return false;
+  }
+}
+
+async function testFriendDiscovery() {
+  try {
+    const accounts = await apiRequest('/api/accounts');
+    setFriendStatus(
+      accounts.length
+        ? `Server found ${accounts.length} account(s).`
+        : 'Server is connected, but no accounts have been created yet.'
+    );
+    return accounts;
+  } catch (error) {
+    setFriendStatus(`Cannot find accounts: ${error.message}`);
+    return [];
+  }
+}
+
 async function loadSharedAccounts() {
   try {
+    setFriendStatus('Loading accounts...');
+    const serverReady = await checkBackend();
+    if (!serverReady) return false;
+
     const currentAccount = read(KEYS.account, null);
     if (currentAccount?.handle) {
       await apiRequest('/api/accounts', {
@@ -493,6 +541,9 @@ async function loadSharedAccounts() {
     }
 
     const accounts = await apiRequest('/api/accounts');
+    if (!Array.isArray(accounts)) {
+      throw new Error('The server returned an invalid account list.');
+    }
     const localAccounts = read(KEYS.accounts, {});
 
     accounts.forEach(account => {
@@ -500,6 +551,7 @@ async function loadSharedAccounts() {
     });
     write(KEYS.accounts, localAccounts);
     sharedAccountsReady = true;
+    setFriendStatus(`Loaded ${accounts.length} account(s).`);
 
     const current = accountHandle();
     if (current) {
@@ -508,21 +560,32 @@ async function loadSharedAccounts() {
       localFriends[current] = friendHandles;
       write(KEYS.friends, localFriends);
     }
+
+    renderFriends();
+    renderFriendList();
+    return true;
   } catch (error) {
     console.warn('Shared account discovery unavailable:', error);
+    setFriendStatus(`Could not load accounts: ${error.message}`);
+    return false;
   }
-
-  renderFriends();
-  renderFriendList();
 }
 
 async function loadFeedOnAccountReady() {
-  await loadSharedAccounts();
+  const loadedAccounts = await loadSharedAccounts();
   await loadSharedPosts();
+  if (!loadedAccounts) {
+    setFriendStatus('The backend could not be reached. Open the app through the running server.');
+  }
 }
 
 async function loadSharedPosts() {
   try {
+    const serverReady = await checkBackend();
+    if (!serverReady) {
+      throw new Error('The backend is not reachable.');
+    }
+
     const posts = await apiRequest('/api/posts');
     if (!Array.isArray(posts)) {
       throw new Error('The server returned an invalid post list.');
@@ -691,7 +754,7 @@ $('profilePictureModal').onclick = event => {
 function connectCallSocket(handle) {
   if (!window.io || callSocket?.connected) return;
 
-  callSocket = io();
+  callSocket = io(API_BASE);
   callSocket.on('connect', () => callSocket.emit('register', handle));
   callSocket.on('call:incoming', incomingCall);
   callSocket.on('group:offer', handleGroupOffer);
@@ -976,7 +1039,7 @@ async function submitAccount() {
   $('authModal').classList.remove('open');
   updateProfile();
   renderPosts();
-  syncAccountToServer(accounts[handle]);
+  await syncAccountToServer(accounts[handle]);
   return account;
 }
 
@@ -1259,7 +1322,8 @@ async function publishPost() {
   }
 
   const account = read(KEYS.account);
-  const posts = read(KEYS.posts, []);
+  const storedPosts = read(KEYS.posts, []);
+  const posts = Array.isArray(storedPosts) ? storedPosts : [];
 
   const post = {
     id: crypto.randomUUID(),
@@ -1757,7 +1821,20 @@ function renderFriendList() {
 
 async function addFriend(handle) {
   const current = accountHandle();
-  if (!current) return;
+  if (!current) {
+    alert('Create or log in to an account first.');
+    return;
+  }
+
+  handle = normalizeHandle(handle);
+  if (!handle) return;
+
+  await loadSharedAccounts();
+  const accounts = read(KEYS.accounts, {});
+  if (!accounts[handle]) {
+    alert(`No account named @${handle} exists on the server.`);
+    return;
+  }
 
   const friendHandles = read(KEYS.friends, {});
   const currentFriends = friendHandles[current] || [];
@@ -1845,9 +1922,17 @@ function openFriends(mode) {
 }
 
 async function refreshFindFriends() {
+  setFriendStatus('Refreshing shared accounts...');
   await loadSharedAccounts();
+  await testFriendDiscovery();
   openFriends('friend');
 }
+
+$('retrySharedData').onclick = async () => {
+  await loadSharedAccounts();
+  await loadSharedPosts();
+  await testFriendDiscovery();
+};
 
 function renderFriends() {
   const container = $('friendsList');
