@@ -524,10 +524,23 @@ async function loadFeedOnAccountReady() {
 async function loadSharedPosts() {
   try {
     const posts = await apiRequest('/api/posts');
+    if (!Array.isArray(posts)) {
+      throw new Error('The server returned an invalid post list.');
+    }
+
     write(KEYS.posts, posts);
+    const accounts = await apiRequest('/api/accounts');
+    const localAccounts = read(KEYS.accounts, {});
+    accounts.forEach(account => {
+      localAccounts[account.handle] = account;
+    });
+    write(KEYS.accounts, localAccounts);
     renderPosts();
+    console.info(`Loaded ${posts.length} shared post(s).`);
   } catch (error) {
     console.warn('Shared posts unavailable:', error);
+    const container = $('posts');
+    container.textContent = `Could not load posts: ${error.message}`;
   }
 
   $('refreshFeed').onclick = loadSharedPosts;
@@ -997,13 +1010,19 @@ function renderPosts() {
     return;
   }
 
-  posts
+  const visiblePosts = posts
     .filter(post => {
       const text = `${post.text} ${post.authorHandle}`.toLowerCase();
       return text.includes(search);
     })
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .forEach(post => {
+    .sort((a, b) => b.createdAt - a.createdAt);
+
+  if (!visiblePosts.length) {
+    container.textContent = 'No posts match your search.';
+    return;
+  }
+
+  visiblePosts.forEach(post => {
       const article = document.createElement('article');
       article.className = 'panel post';
 
@@ -1011,9 +1030,28 @@ function renderPosts() {
       head.className = 'post-head';
 
       const author = document.createElement('strong');
-      author.textContent = post.authorName || `@${post.authorHandle}`;
+      const authorAccount = read(KEYS.accounts, {})[post.authorHandle];
+      author.textContent =
+        authorAccount?.profile?.name ||
+        authorAccount?.name ||
+        post.authorName ||
+        `@${post.authorHandle}`;
       author.onclick = () => openPublicProfile(post.authorHandle);
       author.style.cursor = 'pointer';
+
+      const authorAvatar = document.createElement('div');
+      authorAvatar.className = 'mini-avatar';
+      authorAvatar.style.cursor = 'pointer';
+      authorAvatar.onclick = () => openPublicProfile(post.authorHandle);
+
+      const avatarUrl = authorAccount?.profile?.avatarUrl;
+      authorAvatar.textContent = avatarUrl ? '' : '👤';
+      if (avatarUrl) {
+        const image = document.createElement('img');
+        image.src = avatarUrl;
+        image.alt = `@${post.authorHandle} profile picture`;
+        authorAvatar.append(image);
+      }
 
       const handle = document.createElement('span');
       handle.className = 'handle';
@@ -1021,7 +1059,7 @@ function renderPosts() {
       handle.onclick = () => openPublicProfile(post.authorHandle);
       handle.style.cursor = 'pointer';
 
-      head.append(author, handle);
+      head.append(authorAvatar, author, handle);
       article.append(head);
 
       if (post.repostOf) {
@@ -1218,9 +1256,12 @@ function publishPost() {
   apiRequest('/api/posts', {
     method: 'POST',
     body: JSON.stringify(posts[posts.length - 1])
-  }).catch(error => {
-    console.warn('Could not sync post:', error);
-  });
+  })
+    .then(loadSharedPosts)
+    .catch(error => {
+      console.warn('Could not sync post:', error);
+      alert(`Post could not be shared: ${error.message}`);
+    });
 
   pendingMedia = [];
   $('postText').value = '';
