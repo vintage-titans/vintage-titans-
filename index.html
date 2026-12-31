@@ -43,6 +43,30 @@ header input{flex:1;max-width:400px;margin-left:auto;padding:9px 14px;border:1px
 .panel{border:2px ridge #61d7ff;background:linear-gradient(135deg,#102949ee,#020817f5);box-shadow:inset 1px 1px #ffffff55,5px 5px #000b}
 .profile{text-align:center;padding:20px}
 .avatar{width:110px;height:110px;margin:auto;border:3px ridge #61d7ff;border-radius:50%;display:grid;place-items:center;font-size:40px;overflow:hidden;background:linear-gradient(135deg,#2563eb,#61d7ff)}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center;
+}
+.public-avatar {
+  width: 90px;
+  height: 90px;
+  margin: 8px auto 14px;
+  border: 3px ridge #61d7ff;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  font-size: 32px;
+}
+.public-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
 .mini-avatar{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#2563eb,#61d7ff);overflow:hidden}
 .mini-avatar img{width:100%;height:100%;object-fit:cover}
 .profile h1{margin:12px 0 4px}.handle,.aka{color:#9fcbe0}
@@ -181,7 +205,7 @@ input::placeholder {
 
 <header>
   <div class="logo">VINTAGE <span>TITANS</span></div>
-  <input id="search" placeholder="Search posts..." aria-label="Search posts">
+  <input id="search" placeholder="Search posts or friends..." aria-label="Search posts or friends">
   <button class="icon-button" id="accountButton" type="button" title="Account">Account</button>
   <button class="icon-button" id="musicToggle" type="button" title="Music">♪</button>
   <button class="icon-button" id="callButton" type="button"
@@ -212,6 +236,12 @@ input::placeholder {
   </section>
 
   <aside class="panel sidebar">
+    <h2>Friends</h2>
+    <div id="friendList">
+      <p>No friends yet.</p>
+    </div>
+    <button class="action" id="findFriends" type="button">Find friends</button>
+
     <h2>Chats</h2>
     <div id="chatList">
       <p>No chats. Add chats.</p>
@@ -302,6 +332,7 @@ input::placeholder {
 <div class="modal" id="publicProfileModal">
   <div class="card">
     <h2 id="publicProfileName"></h2>
+    <div class="public-avatar" id="publicProfileAvatar"></div>
     <div class="handle" id="publicProfileHandle"></div>
     <div class="aka" id="publicProfileAKA"></div>
     <p id="publicProfileBio"></p>
@@ -316,6 +347,9 @@ input::placeholder {
 <div class="modal" id="friendsModal">
   <div class="card">
     <h2 id="friendsTitle">Friends</h2>
+    <label>Search friends
+      <input id="friendSearch" placeholder="@username or display name">
+    </label>
     <div id="friendsList"></div>
     <div id="groupMemberControls" class="buttons hidden">
       <input id="groupName" placeholder="Group name">
@@ -371,6 +405,7 @@ const $ = id => document.getElementById(id);
 const KEYS = {
   account: 'vtAccount',
   accounts: 'vtAccounts',
+  friends: 'vtFriends',
   posts: 'vtPosts',
   profile: 'vtProfile',
   chats: 'vtChats',
@@ -1362,7 +1397,7 @@ function startMusicFallback(button) {
   button.textContent = '❚❚';
 }
 
-$('search').oninput = renderPosts;
+$('search').oninput = searchHeaderAccounts;
 
 function openPublicProfile(handle) {
   const accounts = read(KEYS.accounts, {});
@@ -1378,6 +1413,9 @@ function openPublicProfile(handle) {
   $('publicProfileHandle').textContent = `@${handle}`;
   $('publicProfileAKA').textContent =
     profile.socialHandle ? `AKA @${profile.socialHandle}` : '';
+  $('publicProfileAvatar').innerHTML = profile.avatarUrl
+    ? `<img src="${profile.avatarUrl}" alt="@${handle} profile picture">`
+    : '👤';
   $('publicProfileBio').textContent =
     profile.bio || 'No bio yet.';
   $('publicProfileModal').classList.add('open');
@@ -1395,10 +1433,85 @@ $('closePublicProfile').onclick = () => {
 function getFriends() {
   const accounts = read(KEYS.accounts, {});
   const current = accountHandle();
+  const friendHandles = read(KEYS.friends, {});
+  const accepted = friendHandles[current] || [];
 
   return Object.values(accounts).filter(
-    account => account.handle !== current
+    account => account.handle !== current &&
+      accepted.includes(account.handle)
   );
+}
+
+function getDiscoverableAccounts() {
+  const accounts = read(KEYS.accounts, {});
+  const current = accountHandle();
+  const friends = getFriends().map(account => account.handle);
+
+  return Object.values(accounts).filter(
+    account => account.handle !== current &&
+      !friends.includes(account.handle)
+  );
+}
+
+function renderFriendList() {
+  const container = $('friendList');
+  const friends = getFriends();
+  container.replaceChildren();
+
+  if (!friends.length) {
+    container.textContent = 'No friends yet.';
+    return;
+  }
+
+  friends.forEach(friend => {
+    const row = document.createElement('div');
+    row.className = 'friend-row';
+    const name = document.createElement('span');
+    name.textContent = `${friend.name || friend.handle} (@${friend.handle})`;
+    row.append(name);
+    container.append(row);
+  });
+}
+
+function addFriend(handle) {
+  const current = accountHandle();
+  if (!current) return;
+
+  const friendHandles = read(KEYS.friends, {});
+  const currentFriends = friendHandles[current] || [];
+  const theirFriends = friendHandles[handle] || [];
+
+  if (!currentFriends.includes(handle)) currentFriends.push(handle);
+  if (!theirFriends.includes(current)) theirFriends.push(current);
+
+  friendHandles[current] = currentFriends;
+  friendHandles[handle] = theirFriends;
+  write(KEYS.friends, friendHandles);
+  renderFriends();
+  renderFriendList();
+}
+
+function searchHeaderAccounts() {
+  const query = $('search').value.trim().toLowerCase().replace(/^@/, '');
+  if (!query) {
+    renderPosts();
+    return;
+  }
+
+  const accounts = read(KEYS.accounts, {});
+  const matches = Object.values(accounts).filter(account => {
+    const haystack =
+      `${account.name || ''} ${account.handle}`.toLowerCase();
+    return haystack.includes(query);
+  });
+
+  if (matches.length) {
+    openFriends('friend');
+    $('friendSearch').value = query;
+    renderFriends();
+  } else {
+    renderPosts();
+  }
 }
 
 function openFriends(mode) {
@@ -1410,23 +1523,31 @@ function openFriends(mode) {
       ? 'Call a friend'
       : mode === 'chat'
         ? 'Message a friend'
-        : 'Create a group';
+        : mode === 'friend'
+          ? 'Find friends'
+          : 'Create a group';
 
   $('groupMemberControls').classList.toggle('hidden', mode !== 'group');
+  $('friendSearch').value = '';
   renderFriends();
   $('friendsModal').classList.add('open');
 }
 
 function renderFriends() {
   const container = $('friendsList');
-  const friends = getFriends();
+  const query = $('friendSearch').value.trim().toLowerCase().replace(/^@/, '');
+  const friends = getFriends().filter(friend => {
+    const haystack =
+      `${friend.name || ''} ${friend.handle}`.toLowerCase();
+    return haystack.includes(query);
+  });
+  const discoverable = getDiscoverableAccounts().filter(friend => {
+    const haystack =
+      `${friend.name || ''} ${friend.handle}`.toLowerCase();
+    return haystack.includes(query);
+  });
 
   container.replaceChildren();
-
-  if (!friends.length) {
-    container.textContent = 'No friends available yet.';
-    return;
-  }
 
   friends.forEach(friend => {
     const row = document.createElement('div');
@@ -1490,11 +1611,42 @@ function renderFriends() {
     row.append(name, actions);
     container.append(row);
   });
+
+  if (discoverable.length) {
+    const heading = document.createElement('h3');
+    heading.textContent = 'Add friends';
+    container.append(heading);
+
+    discoverable.forEach(friend => {
+      const row = document.createElement('div');
+      row.className = 'friend-row';
+
+      const name = document.createElement('span');
+      name.textContent = `${friend.name || friend.handle} (@${friend.handle})`;
+
+      const add = document.createElement('button');
+      add.className = 'action primary';
+      add.textContent = 'Add friend';
+      add.onclick = () => addFriend(friend.handle);
+
+      row.append(name, add);
+      container.append(row);
+    });
+  }
+
+  if (!friends.length && !discoverable.length) {
+    container.textContent = query
+      ? 'No matching accounts found.'
+      : 'No friends or accounts available yet.';
+  }
 }
+
+$('friendSearch').oninput = renderFriends;
 
 $('callButton').onclick = () => openFriends('call');
 $('addChat').onclick = () => openFriends('chat');
 $('createGroup').onclick = () => openFriends('group');
+$('findFriends').onclick = () => openFriends('friend');
 
 $('closeFriends').onclick = () => {
   $('friendsModal').classList.remove('open');
@@ -1525,6 +1677,7 @@ $('confirmCreateGroup').onclick = () => {
 
   write(KEYS.groups, groups);
   renderGroups();
+  renderFriendList();
 
   $('groupName').value = '';
   $('friendsModal').classList.remove('open');
@@ -1590,6 +1743,7 @@ updateProfile();
 renderPosts();
 renderChats();
 renderGroups();
+renderFriendList();
 setAuthMode('signup');
 </script>
 </body>
