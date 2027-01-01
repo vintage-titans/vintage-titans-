@@ -640,8 +640,9 @@ async function loadSharedPosts() {
     console.info(`Loaded ${posts.length} shared post(s).`);
   } catch (error) {
     console.warn('Shared posts unavailable:', error);
-    const container = $('posts');
-    container.textContent = `Could not load posts: ${error.message}`;
+    // Keep locally created posts visible when the backend is unavailable.
+    renderPosts();
+    setFriendStatus(`Could not load shared posts: ${error.message}`);
   }
 }
 
