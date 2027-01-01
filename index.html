@@ -295,7 +295,7 @@ input::placeholder {
     </label>
 
     <label>
-      TikTok username
+      Username
       <input id="authTikTokUrl"
              autocomplete="username"
              required
@@ -508,10 +508,18 @@ function setFriendStatus(message) {
 async function checkBackend() {
   try {
     const health = await apiRequest('/health');
-    const debug = await apiRequest('/api/debug');
+    let debugText = '';
+
+    try {
+      const debug = await apiRequest('/api/debug');
+      debugText = ` ${debug.accounts} account(s), ${debug.posts} post(s).`;
+    } catch {
+      // /api/debug is optional; the feed endpoints are what matter.
+    }
+
     setFriendStatus(
       health?.ok
-        ? `Server connected: ${debug.accounts} account(s), ${debug.posts} post(s).`
+        ? `Server connected:${debugText}`
         : 'Server responded unexpectedly.'
     );
     return true;
@@ -554,8 +562,6 @@ async function testFriendDiscovery() {
 async function loadSharedAccounts() {
   try {
     setFriendStatus('Loading accounts...');
-    const serverReady = await checkBackend();
-    if (!serverReady) return false;
 
     const currentAccount = read(KEYS.account, null);
     if (currentAccount?.handle) {
@@ -569,784 +575,165 @@ async function loadSharedAccounts() {
     if (!Array.isArray(accounts)) {
       throw new Error('The server returned an invalid account list.');
     }
-    const localAccounts = read(KEYS.accounts, {});
 
+    const localAccounts = read(KEYS.accounts, {});
     accounts.forEach(account => {
-      localAccounts[account.handle] = account;
+      if (!localAccounts[account.handle]) {
+        localAccounts[account.handle] = account;
+      }
     });
     write(KEYS.accounts, localAccounts);
-
-    // Load the friend list for every account. This lets people see who follows
-    // them and offer a clear "Follow back" action.
-    const friendHandles = await Promise.all(
-      accounts.map(async account => {
-        try {
-          const handles = await apiRequest(
-            `/api/friends/${encodeURIComponent(account.handle)}`
-          );
-          return [account.handle, Array.isArray(handles) ? handles : []];
-        } catch {
-          return [account.handle, []];
-        }
-      })
-    );
-    const localFriends = read(KEYS.friends, {});
-    friendHandles.forEach(([handle, handles]) => {
-      localFriends[handle] = handles;
-    });
-    write(KEYS.friends, localFriends);
-
-    sharedAccountsReady = true;
-    setFriendStatus(`Loaded ${accounts.length} account(s).`);
 
     renderFriends();
-    renderFriendList();
-    return true;
+
+    setFriendStatus(
+      `Loaded ${accounts.length} account${accounts.length === 1 ? '' : 's'}.`
+    );
   } catch (error) {
-    console.warn('Shared account discovery unavailable:', error);
-    setFriendStatus(`Could not load accounts: ${error.message}`);
-    return false;
+    setFriendStatus(`Error loading accounts: ${error.message}`);
   }
 }
 
-async function loadFeedOnAccountReady() {
-  const loadedAccounts = await loadSharedAccounts();
-  await loadSharedPosts();
-  if (!loadedAccounts) {
-    setFriendStatus('The backend could not be reached. Open the app through the running server.');
-  }
-}
+function renderFriends() {
+  const mode = friendMode;
+  const friends = read(KEYS.accounts, {});
+  const list = $('friendsList');
+  const search = $('friendSearch').value.trim().toLowerCase();
+  const isGroup = mode === 'group';
 
-async function loadSharedPosts() {
-  try {
-    const serverReady = await checkBackend();
-    if (!serverReady) {
-      throw new Error('The backend is not reachable.');
-    }
-
-    const posts = await apiRequest('/api/posts');
-    if (!Array.isArray(posts)) {
-      throw new Error('The server returned an invalid post list.');
-    }
-
-    write(KEYS.posts, posts);
-    const accounts = await apiRequest('/api/accounts');
-    const localAccounts = read(KEYS.accounts, {});
-    accounts.forEach(account => {
-      localAccounts[account.handle] = account;
-    });
-    write(KEYS.accounts, localAccounts);
-    renderPosts();
-    console.info(`Loaded ${posts.length} shared post(s).`);
-  } catch (error) {
-    console.warn('Shared posts unavailable:', error);
-    // Keep locally created posts visible when the backend is unavailable.
-    renderPosts();
-    setFriendStatus(`Could not load shared posts: ${error.message}`);
-  }
-}
-
-async function ensureAccountSynced() {
-  const account = read(KEYS.account, null);
-  if (!account?.handle) {
-    throw new Error('Create or log in to an account first.');
-  }
-  await syncAccountToServer(account);
-}
-
-async function syncAccountToServer(account) {
-  try {
-    await apiRequest('/api/accounts', {
-      method: 'POST',
-      body: JSON.stringify(account)
-    });
-  } catch (error) {
-    console.warn('Could not sync account:', error);
-    throw error;
-  }
-}
-
-function read(key, fallback) {
-  try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function write(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
-}
-
-function normalizeHandle(value) {
-  let handle = value.trim();
-
-  try {
-    const url = new URL(handle);
-    handle = url.pathname.split('/').filter(Boolean).pop() || handle;
-  } catch {}
-
-  handle = handle.replace(/^@/, '').trim();
-  return handle.toLowerCase();
-}
-
-function accountHandle() {
-  return read(KEYS.account, null)?.handle || '';
-}
-
-function setAuthMode(mode) {
-  authMode = mode;
-  const signup = mode === 'signup';
-
-  $('authTitle').textContent = signup ? 'Create an account' : 'Log in';
-  $('nameField').classList.toggle('hidden', !signup);
-  $('submitAuth').textContent = signup ? 'Create account' : 'Log in';
-  $('authStatus').textContent = '';
-}
-
-function updateProfile() {
-  const account = read(KEYS.account, null);
-  const profile = account?.profile || {};
-
-  $('profileName').textContent =
-    profile.name || account?.name || 'Guest';
-
-  $('profileHandle').textContent =
-    account ? `@${account.handle}` : '@guest';
-
-  $('profileAKA').textContent =
-    profile.socialHandle ? `AKA @${profile.socialHandle}` : '';
-  $('profileBioDisplay').textContent = profile.bio || 'No bio yet.';
-
-  $('displayName').value = profile.name || account?.name || '';
-  $('profileBio').value = profile.bio || '';
-  $('socialUrl').value = profile.socialHandle || '';
-  $('profilePhone').value = profile.phone || '';
-  $('profilePictureUrl').value = account?.profile?.avatarUrl || '';
-
-  const avatar = $('profileAvatarDisplay');
-
-  if (profile.avatarUrl) {
-    avatar.innerHTML =
-      `<img src="${profile.avatarUrl}" alt="Profile picture">`;
-    avatar.classList.add('clickable');
-  } else {
-    avatar.textContent = account ? '👤' : '☎';
-    avatar.classList.remove('clickable');
-  }
-
-  if (account?.handle) connectCallSocket(account.handle);
-}
-
-$('profileAvatarDisplay').onclick = () => {
-  const account = read(KEYS.account, null);
-  const avatarUrl = account?.profile?.avatarUrl;
-  if (!avatarUrl) return;
-
-  openFullProfilePicture(avatarUrl, account.handle);
-};
-
-$('closeProfilePicture').onclick = () => {
-  $('profilePictureModal').classList.remove('open');
-};
-
-function openFullProfilePicture(avatarUrl, handle) {
-  $('fullProfilePicture').src = avatarUrl;
-  const isOwnProfile = handle === accountHandle();
-  $('fullProfileMessage').classList.toggle('hidden', isOwnProfile);
-  $('fullProfileCall').classList.toggle('hidden', isOwnProfile);
-
-  if (isOwnProfile) {
-    $('profilePictureModal').classList.add('open');
-    return;
-  }
-
-  $('fullProfileMessage').onclick = () => {
-    $('profilePictureModal').classList.remove('open');
-    const text = prompt(`Message @${handle}:`);
-    if (!text?.trim()) return;
-
-    const chats = read(KEYS.chats, []);
-    chats.push({
-      from: accountHandle(),
-      with: handle,
-      message: text.trim(),
-      createdAt: Date.now()
-    });
-    write(KEYS.chats, chats);
-    renderChats();
-  };
-  $('fullProfileCall').onclick = () => {
-    $('profilePictureModal').classList.remove('open');
-    startVoiceCall(handle);
-  };
-  $('profilePictureModal').classList.add('open');
-}
-
-$('profilePictureModal').onclick = event => {
-  if (event.target === $('profilePictureModal')) {
-    $('profilePictureModal').classList.remove('open');
-  }
-};
-
-function connectCallSocket(handle) {
-  if (!window.io || callSocket?.connected) return;
-
-  callSocket = io(API_BASE);
-  callSocket.on('connect', () => callSocket.emit('register', handle));
-  callSocket.on('call:incoming', incomingCall);
-  callSocket.on('group:offer', handleGroupOffer);
-  callSocket.on('group:answer', async ({ answer, from }) => {
-    const peer = groupCallPeers.get(from);
-    if (peer) await peer.setRemoteDescription(answer);
-  });
-  callSocket.on('group:ice', async ({ candidate, from }) => {
-    const peer = groupCallPeers.get(from);
-    if (peer && candidate) await peer.addIceCandidate(candidate);
-  });
-  callSocket.on('call:answer', async ({ answer }) => {
-    if (!callPeer || callConnected) return;
-    await callPeer.setRemoteDescription(answer);
-    callConnected = true;
-  });
-  callSocket.on('call:ice', async ({ candidate }) => {
-    if (candidate && callPeer) {
-      await callPeer.addIceCandidate(candidate);
-    }
-  });
-  callSocket.on('call:unavailable', () => {
-    $('callStatus').textContent = 'That user is offline.';
-  });
-  callSocket.on('call:end', closeCall);
-  callSocket.on('call:error', ({ message }) => {
-    $('callStatus').textContent = message;
-  });
-}
-
-function openCallModal(target) {
-  callTarget = normalizeHandle(target);
-  $('callTitle').textContent = `Call @${callTarget}`;
-  $('callStatus').textContent = 'Ready';
-  $('acceptCall').classList.add('hidden');
-  $('declineCall').classList.add('hidden');
-  $('hangupCall').classList.remove('hidden');
-  $('callModal').classList.add('open');
-}
-
-async function getCallStream() {
-  if (callStream) return callStream;
-  callStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  return callStream;
-}
-
-function createCallPeer(target) {
-  const peer = new RTCPeerConnection({
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+  const filteredFriends = Object.values(friends).filter(friend => {
+    const matchesHandle = friend.handle.toLowerCase().includes(search);
+    const matchesName = friend.name?.toLowerCase().includes(search);
+    return matchesHandle || matchesName;
   });
 
-  peer.onicecandidate = event => {
-    if (event.candidate) {
-      callSocket.emit('call:ice', {
-        to: target,
-        candidate: event.candidate
-      });
-    }
-  };
+  list.innerHTML = '';
 
-  peer.ontrack = event => {
-    $('remoteAudio').srcObject = event.streams[0];
-  };
+  if (isGroup && selectedGroupMembers.length) {
+    const groupMemberAvatars = selectedGroupMembers.map(handle => {
+      const friend = friends[handle];
+      return friend
+        ? `<div class="mini-avatar" title="${friend.name}">
+            ${friend.avatar ? `<img src="${friend.avatar}" onerror="this.style.display='none'" alt="">` : ''}
+          </div>`
+        : '';
+    }).join('');
 
-  peer.onconnectionstatechange = () => {
-    if (peer.connectionState === 'connected') {
-      callConnected = true;
-      $('callStatus').textContent = 'Connected';
-    } else if (peer.connectionState === 'failed') {
-      $('callStatus').textContent = 'Call connection failed.';
-    }
-  };
-
-  callPeer = peer;
-  return peer;
-}
-
-async function startVoiceCall(target) {
-  if (!accountHandle()) {
-    setAuthMode('signup');
-    $('authModal').classList.add('open');
-    return;
+    const groupLabel = document.createElement('div');
+    groupLabel.className = 'status';
+    groupLabel.innerHTML = `Selected group members: ${groupMemberAvatars}`;
+    list.appendChild(groupLabel);
   }
 
-  if (!callSocket?.connected) connectCallSocket(accountHandle());
-
-  pendingOffer = null;
-  openCallModal(target);
-  $('callStatus').textContent = 'Connecting...';
-
-  try {
-    const stream = await getCallStream();
-    const peer = createCallPeer(callTarget);
-    stream.getTracks().forEach(track => peer.addTrack(track, stream));
-    const offer = await peer.createOffer();
-    await peer.setLocalDescription(offer);
-    callSocket.emit('call:offer', { to: callTarget, offer });
-  } catch (error) {
-    console.error(error);
-    $('callStatus').textContent = 'Microphone permission is required.';
-  }
-}
-
-async function incomingCall({ from, offer }) {
-  callTarget = normalizeHandle(from);
-  openCallModal(callTarget);
-  pendingOffer = offer;
-  $('callTitle').textContent = `Incoming call from @${callTarget}`;
-  $('callStatus').textContent = 'Incoming voice call';
-  $('acceptCall').classList.remove('hidden');
-  $('declineCall').classList.remove('hidden');
-  $('hangupCall').classList.add('hidden');
-}
-
-async function acceptIncomingCall() {
-  if (!pendingOffer) return;
-
-  try {
-    const stream = await getCallStream();
-    const peer = createCallPeer(callTarget);
-    stream.getTracks().forEach(track => peer.addTrack(track, stream));
-    await peer.setRemoteDescription(pendingOffer);
-    const answer = await peer.createAnswer();
-    await peer.setLocalDescription(answer);
-    callSocket.emit('call:answer', { to: callTarget, answer });
-    pendingOffer = null;
-    $('acceptCall').classList.add('hidden');
-    $('declineCall').classList.add('hidden');
-    $('hangupCall').classList.remove('hidden');
-  } catch (error) {
-    console.error(error);
-    $('callStatus').textContent = 'Could not start the call.';
-  }
-}
-
-function closeCall() {
-  callPeer?.close();
-  groupCallPeers.forEach(peer => peer.close());
-  groupCallPeers.clear();
-  callStream?.getTracks().forEach(track => track.stop());
-  callPeer = null;
-  callStream = null;
-  pendingOffer = null;
-  callConnected = false;
-  $('remoteAudio').srcObject = null;
-  $('callModal').classList.remove('open');
-  callSocket?.emit('group:end', { room: groupCallRoom });
-  groupCallRoom = '';
-}
-
-$('groupCallButton').onclick = startGroupCall;
-
-$('acceptCall').onclick = acceptIncomingCall;
-$('declineCall').onclick = () => {
-  callSocket?.emit('call:end', { to: callTarget });
-  closeCall();
-};
-
-function createGroupPeer(target) {
-  if (groupCallPeers.has(target)) return groupCallPeers.get(target);
-
-  const peer = new RTCPeerConnection({
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-  });
-
-  peer.onicecandidate = event => {
-    if (event.candidate) {
-      callSocket.emit('group:ice', {
-        room: groupCallRoom,
-        to: target,
-        candidate: event.candidate
-      });
-    }
-  };
-
-  peer.ontrack = event => {
-    const audio = document.createElement('audio');
-    audio.autoplay = true;
-    audio.srcObject = event.streams[0];
-    $('callStatus').append(document.createElement('br'), audio);
-  };
-
-  groupCallPeers.set(target, peer);
-  return peer;
-}
-
-async function startGroupCall() {
-  const groups = read(KEYS.groups, []);
-  const group = groups.find(item => item.id === activeGroupId);
-  if (!group) return;
-
-  if (!callSocket?.connected) connectCallSocket(accountHandle());
-
-  groupCallRoom = `group:${group.id}`;
-  openCallModal(group.name);
-  $('callTitle').textContent = `${group.name} group call`;
-  $('callStatus').textContent = 'Connecting...';
-
-  try {
-    const stream = await getCallStream();
-    callSocket.emit('group:join', { room: groupCallRoom });
-
-    callSocket.once('group:participants', async ({ participants }) => {
-      for (const participant of participants) {
-        if (participant === accountHandle()) continue;
-        const peer = createGroupPeer(participant);
-        stream.getTracks().forEach(track => peer.addTrack(track, stream));
-        const offer = await peer.createOffer();
-        await peer.setLocalDescription(offer);
-        callSocket.emit('group:offer', {
-          room: groupCallRoom,
-          to: participant,
-          offer
-        });
-      }
-    });
-  } catch (error) {
-    console.error(error);
-    $('callStatus').textContent = 'Microphone permission is required.';
-  }
-}
-
-async function handleGroupOffer({ from, offer, room }) {
-  if (room !== groupCallRoom) groupCallRoom = room;
-  openCallModal(room);
-  $('callTitle').textContent = `Group call with @${from}`;
-  $('callStatus').textContent = 'Incoming group call';
-
-  try {
-    const stream = await getCallStream();
-    const peer = createGroupPeer(from);
-    stream.getTracks().forEach(track => peer.addTrack(track, stream));
-    await peer.setRemoteDescription(offer);
-    const answer = await peer.createAnswer();
-    await peer.setLocalDescription(answer);
-    callSocket.emit('group:answer', { room, to: from, answer });
-  } catch (error) {
-    console.error(error);
-  }
-}
-$('hangupCall').onclick = () => {
-  callSocket?.emit('call:end', { to: callTarget });
-  closeCall();
-};
-
-async function submitAccount() {
-  const handle = normalizeHandle($('authTikTokUrl').value);
-  const name = $('authName').value.trim();
-  const accounts = read(KEYS.accounts, {});
-  const account = read(KEYS.account, null);
-
-  if (!handle) {
-    throw new Error('Enter your TikTok username.');
+  if (!filteredFriends.length) {
+    const message = document.createElement('div');
+    message.className = 'status';
+    message.textContent = isGroup
+      ? 'No friends added. Search and select friends to add to the group.'
+      : 'No friends found.',
+    list.appendChild(message);
   }
 
-  if (authMode === 'signup') {
-    if (!name) {
-      throw new Error('Enter a display name.');
-    }
+  filteredFriends.forEach(friend => {
+    const friendItem = document.createElement('div');
+    friendItem.className = 'friend-row';
 
-    if (accounts[handle]) {
-      throw new Error('That username already exists. Use Log in.');
-    }
-
-    accounts[handle] = {
-      name,
-      handle,
-      profile: {
-        name,
-        bio: '',
-        socialHandle: ''
+    const avatar = document.createElement('div');
+    avatar.className = 'mini-avatar clickable';
+    avatar.title = friend.name;
+    avatar.innerHTML = friend.avatar
+      ? `<img src="${friend.avatar}" onerror="this.style.display='none'" alt="">`
+      : '';
+    avatar.onclick = () => {
+      if (isGroup) {
+        toggleGroupMember(friend.handle);
+      } else {
+        openProfile(friend.handle);
       }
     };
-    write(KEYS.accounts, accounts);
-  } else {
-    if (!accounts[handle]) {
-      throw new Error('Account not found. Create an account first.');
-    }
-  }
+    friendItem.appendChild(avatar);
 
-  write(KEYS.account, accounts[handle]);
-  $('authModal').classList.remove('open');
-  updateProfile();
-  renderPosts();
-  await syncAccountToServer(accounts[handle]);
-  await loadSharedAccounts();
-  return account;
-}
+    const info = document.createElement('div');
+    info.style.flex = '1';
+    info.onclick = () => {
+      if (!isGroup) openProfile(friend.handle);
+    };
 
-function withinEditWindow(post) {
-  return (
-    post.authorHandle === accountHandle() &&
-    Date.now() - post.createdAt <= 24 * 60 * 60 * 1000
-  );
-}
+    const name = document.createElement('strong');
+    name.textContent = friend.name;
+    info.appendChild(name);
 
-function createMediaElement(media) {
-  let element;
-
-  if (media.type.startsWith('video/')) {
-    element = document.createElement('video');
-    element.controls = true;
-  } else if (media.type.startsWith('audio/')) {
-    element = document.createElement('audio');
-    element.controls = true;
-  } else {
-    element = document.createElement('img');
-  }
-
-  element.src = media.url;
-  element.className = 'post-media';
-  return element;
-}
-
-function renderPosts() {
-  const container = $('posts');
-  const search = $('search').value.toLowerCase();
-  const storedPosts = read(KEYS.posts, []);
-  const posts = Array.isArray(storedPosts)
-    ? storedPosts.filter(post => post && typeof post === 'object')
-    : [];
-
-  container.replaceChildren();
-
-  if (!posts.length) {
-    container.textContent = 'No posts yet.';
-    return;
-  }
-
-  const visiblePosts = posts
-    .filter(post => {
-      const text = `${post.text} ${post.authorHandle}`.toLowerCase();
-      return text.includes(search);
-    })
-    .sort((a, b) => b.createdAt - a.createdAt);
-
-  if (!visiblePosts.length) {
-    container.textContent = 'No posts match your search.';
-    return;
-  }
-
-  visiblePosts.forEach(post => {
-      post.authorHandle = normalizeHandle(post.authorHandle || '');
-      post.authorName = String(post.authorName || `@${post.authorHandle}`);
-      const article = document.createElement('article');
-      article.className = 'panel post';
-
-      const head = document.createElement('div');
-      head.className = 'post-head';
-
-      const author = document.createElement('strong');
-      const authorAccount = read(KEYS.accounts, {})[post.authorHandle];
-      author.textContent =
-        authorAccount?.profile?.name ||
-        authorAccount?.name ||
-        post.authorName ||
-        `@${post.authorHandle}`;
-      author.onclick = () => openPublicProfile(post.authorHandle);
-      author.style.cursor = 'pointer';
-
-      const authorAvatar = document.createElement('div');
-      authorAvatar.className = 'mini-avatar';
-      authorAvatar.style.cursor = 'pointer';
-      authorAvatar.onclick = () => openPublicProfile(post.authorHandle);
-
-      const avatarUrl = authorAccount?.profile?.avatarUrl;
-      authorAvatar.textContent = avatarUrl ? '' : '👤';
-      if (avatarUrl) {
-        const image = document.createElement('img');
-        image.src = avatarUrl;
-        image.alt = `@${post.authorHandle} profile picture`;
-        authorAvatar.append(image);
-      }
-
-      const handle = document.createElement('span');
+    if (friend.handle !== friend.name) {
+      const handle = document.createElement('div');
       handle.className = 'handle';
-      handle.textContent = `@${post.authorHandle}`;
-      handle.onclick = () => openPublicProfile(post.authorHandle);
-      handle.style.cursor = 'pointer';
+      handle.textContent = friend.handle;
+      info.appendChild(handle);
+    }
 
-      head.append(authorAvatar, author, handle);
-      article.append(head);
+    friendItem.appendChild(info);
 
-      if (post.repostOf) {
-        const repost = document.createElement('p');
-        repost.textContent = `Reposted @${post.repostOf.authorHandle}`;
-        article.append(repost);
-      }
+    const actions = document.createElement('div');
+    actions.className = 'friend-actions';
 
-      if (post.text) {
-        const text = document.createElement('p');
-        text.textContent = post.text;
-        article.append(text);
-      }
-
-      (post.media || []).forEach(media => {
-        if (media?.url && media?.type) {
-          article.append(createMediaElement(media));
-        }
-      });
-
-      const actions = document.createElement('div');
-      actions.className = 'post-actions';
-
-      const repost = document.createElement('button');
-      repost.textContent = 'Repost';
-      repost.onclick = () => {
-        if (!accountHandle()) {
-          $('authModal').classList.add('open');
-          return;
-        }
-
-        const account = read(KEYS.account);
-        const posts = read(KEYS.posts, []);
-
-        const repostPost = {
-          id: crypto.randomUUID(),
-          authorName: account.name,
-          authorHandle: account.handle,
-          text: '',
-          repostOf: {
-            id: post.id,
-            authorHandle: post.authorHandle
-          },
-          media: [],
-          comments: [],
-          likes: [],
-          createdAt: Date.now()
-        };
-
-        posts.push(repostPost);
-        write(KEYS.posts, posts);
-        apiRequest('/api/posts', {
-          method: 'POST',
-          body: JSON.stringify(repostPost)
-        })
-          .then(loadSharedPosts)
-          .catch(error => alert(`Repost could not be shared: ${error.message}`));
-      };
-
-      const comment = document.createElement('button');
-      comment.textContent = `Comment (${post.comments?.length || 0})`;
-      comment.onclick = () => {
-        if (!accountHandle()) {
-          $('authModal').classList.add('open');
-          return;
-        }
-
-        const value = prompt('Write a comment:');
-        if (!value?.trim()) return;
-
-        const account = read(KEYS.account);
-        post.comments ||= [];
-
-        post.comments.push({
-          id: crypto.randomUUID(),
-          authorHandle: account.handle,
-          text: value.trim(),
-          createdAt: Date.now()
-        });
-
-        write(KEYS.posts, posts);
-        renderPosts();
-      };
-
-      const like = document.createElement('button');
-      post.likes ||= [];
-      const liked = post.likes.includes(accountHandle());
-
-      like.textContent = liked
-        ? `Unlike (${post.likes.length})`
-        : `Like (${post.likes.length})`;
-
-      like.onclick = () => {
-        if (!accountHandle()) {
-          $('authModal').classList.add('open');
-          return;
-        }
-
-        post.likes ||= [];
-
-        const handle = accountHandle();
-        const index = post.likes.indexOf(handle);
-
-        if (index >= 0) {
-          post.likes.splice(index, 1);
+    if (mode === 'call' || mode === 'chat') {
+      const action = document.createElement('button');
+      action.className = 'action';
+      action.textContent = mode === 'call' ? '☎ Call' : 'Message';
+      action.onclick = () => {
+        if (mode === 'call') {
+          startCall(friend.handle);
         } else {
-          post.likes.push(handle);
+          openChat(friend.handle);
         }
-
-        write(KEYS.posts, posts);
-        renderPosts();
       };
+      actions.appendChild(action);
+    }
 
-      actions.append(repost, comment, like);
+    if (mode === 'friend') {
+      const addButton = document.createElement('button');
+      addButton.className = 'action primary';
+      addButton.textContent = 'Add friend';
+      addButton.onclick = () => {
+        addFriend(friend.handle);
+      };
+      actions.appendChild(addButton);
+    }
 
-      if (withinEditWindow(post)) {
-        const edit = document.createElement('button');
-        edit.textContent = 'Edit';
-        edit.onclick = () => {
-          const value = prompt('Edit post:', post.text);
-          if (value === null) return;
+    friendItem.appendChild(actions);
 
-          post.text = value.trim();
-          write(KEYS.posts, posts);
-          renderPosts();
-        };
-
-        const remove = document.createElement('button');
-        remove.textContent = 'Delete';
-        remove.onclick = async () => {
-          if (!confirm('Are you sure? 😞')) return;
-
-          try {
-            await apiRequest(`/api/posts/${encodeURIComponent(post.id)}?handle=${encodeURIComponent(accountHandle())}`, {
-              method: 'DELETE'
-            });
-            await loadSharedPosts();
-          } catch (error) {
-            alert(`Post could not be deleted: ${error.message}`);
-          }
-        };
-
-        actions.append(edit, remove);
-      }
-
-      article.append(actions);
-
-      (post.comments || []).forEach(item => {
-        const comment = document.createElement('p');
-        comment.textContent =
-          `@${item?.authorHandle || 'unknown'}: ${item?.text || ''}`;
-        article.append(comment);
-      });
-
-      container.append(article);
-    });
+    list.appendChild(friendItem);
+  });
 }
 
-function readMedia(files) {
-  return Promise.all(
-    [...files].map(file => new Promise((resolve, reject) => {
-      const reader = new FileReader();
+function toggleGroupMember(handle) {
+  const index = selectedGroupMembers.indexOf(handle);
+  if (index === -1) {
+    selectedGroupMembers.push(handle);
+  } else {
+    selectedGroupMembers.splice(index, 1);
+  }
+  renderFriends();
+}
 
-      reader.onload = () => resolve({
-        name: file.name,
-        type: file.type,
-        url: reader.result
-      });
+async function openFriends(mode) {
+  friendMode = mode;
+  selectedGroupMembers = [];
 
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    }))
-  );
+  $('friendsTitle').textContent =
+    mode === 'call'
+      ? 'Call a friend'
+      : mode === 'chat'
+        ? 'Message a friend'
+        : mode === 'friend'
+          ? 'Find friends'
+          : 'Create a group';
+
+  $('groupMemberControls').classList.toggle('hidden', mode !== 'group');
+  $('friendSearch').value = '';
+  $('friendsModal').classList.add('open');
+
+  await loadSharedAccounts();
+  renderFriends();
 }
 
 async function publishPost() {
@@ -1363,12 +750,6 @@ async function publishPost() {
   }
 
   const account = read(KEYS.account);
-  if (!account?.handle) {
-    setAuthMode('signup');
-    $('authModal').classList.add('open');
-    alert('Create or log in before posting.');
-    return;
-  }
   const post = {
     id: makeId(),
     authorName: account.name,
@@ -1381,6 +762,11 @@ async function publishPost() {
     createdAt: Date.now()
   };
 
+  const localPosts = read(KEYS.posts, []);
+  localPosts.push(post);
+  write(KEYS.posts, localPosts);
+  renderPosts();
+
   $('postButton').disabled = true;
   $('postButton').textContent = 'Posting...';
 
@@ -1391,874 +777,18 @@ async function publishPost() {
       body: JSON.stringify(post)
     });
 
-    post.id = savedPost.id;
+    post.id = savedPost.id || post.id;
     await loadSharedPosts();
   } catch (error) {
-    console.warn('Could not sync post:', error);
-    const message = `Post could not be shared: ${error.message}`;
-    setFriendStatus(message);
-    alert(message);
+    setFriendStatus(`Posted locally; server sharing failed: ${error.message}`);
+  } finally {
     $('postButton').disabled = false;
     $('postButton').textContent = 'Post';
-    return;
-  }
-
-  $('postButton').disabled = false;
-  $('postButton').textContent = 'Post';
-  pendingMedia = [];
-  $('postText').value = '';
-  $('photoButton').textContent = 'Media';
-  renderPosts();
-}
-
-setInterval(loadSharedPosts, 10000);
-
-function renderChats() {
-  const chats = read(KEYS.chats, []);
-  const container = $('chatList');
-
-  container.replaceChildren();
-
-  if (!chats.length) {
-    container.textContent = 'No chats. Add chats.';
-    return;
-  }
-
-  chats.forEach(chat => {
-    const message = document.createElement('div');
-    message.className = 'chat-message';
-
-    const text = document.createElement('p');
-    text.textContent = `${chat.with}: ${chat.message}`;
-
-    message.append(text);
-
-    if (
-      chat.from === accountHandle() &&
-      Date.now() - chat.createdAt <= 24 * 60 * 60 * 1000
-    ) {
-      const actions = document.createElement('div');
-      actions.className = 'post-actions';
-
-      const edit = document.createElement('button');
-      edit.textContent = 'Edit';
-      edit.onclick = () => {
-        const replacement = prompt('Edit message:', chat.message);
-        if (replacement === null) return;
-
-        chat.message = replacement.trim();
-        write(KEYS.chats, chats);
-        renderChats();
-      };
-
-      const remove = document.createElement('button');
-      remove.textContent = 'Delete';
-      remove.onclick = () => {
-        if (!confirm('Are you sure? 😞')) return;
-
-        write(
-          KEYS.chats,
-          chats.filter(item => item !== chat)
-        );
-        renderChats();
-      };
-
-      actions.append(edit, remove);
-      message.append(actions);
-    }
-
-    container.append(message);
-  });
-}
-
-let activeGroupId = null;
-
-function openGroupChat(groupId) {
-  activeGroupId = groupId;
-
-  const groups = read(KEYS.groups, []);
-  const group = groups.find(item => item.id === groupId);
-  if (!group) return;
-
-  $('groupChatTitle').textContent = group.name;
-  renderGroupChat();
-  $('groupChatModal').classList.add('open');
-}
-
-$('sendGroupChat').onclick = () => {
-  const text = $('groupChatText').value.trim();
-  if (!text) return;
-
-  const groups = read(KEYS.groups, []);
-  const group = groups.find(item => item.id === activeGroupId);
-  if (!group) return;
-
-  group.messages = group.messages || [];
-  group.messages.push({
-    authorHandle: accountHandle(),
-    text,
-    createdAt: Date.now()
-  });
-
-  write(KEYS.groups, groups);
-  $('groupChatText').value = '';
-  renderGroupChat();
-};
-
-$('closeGroupChat').onclick = () => {
-  activeGroupId = null;
-  $('groupChatModal').classList.remove('open');
-};
-
-function memberColor(handle) {
-  const colors = [
-    '#61d7ff',
-    '#ff79c6',
-    '#facc15',
-    '#4ade80',
-    '#c084fc',
-    '#fb923c'
-  ];
-
-  let hash = 0;
-  for (const character of handle) {
-    hash = character.charCodeAt(0) + ((hash << 5) - hash);
-  }
-
-  return colors[Math.abs(hash) % colors.length];
-}
-
-function renderGroupChat() {
-  const groups = read(KEYS.groups, []);
-  const group = groups.find(item => item.id === activeGroupId);
-  const container = $('groupChatMessages');
-
-  container.replaceChildren();
-
-  if (!group) return;
-
-  (group.messages || []).forEach(message => {
-    const element = document.createElement('div');
-    element.className = 'group-message';
-    element.style.borderLeft =
-      `5px solid ${memberColor(message.authorHandle)}`;
-
-    const author = document.createElement('strong');
-    author.className = 'group-message-author';
-    author.textContent = `@${message.authorHandle}`;
-    author.style.color = memberColor(message.authorHandle);
-
-    const text = document.createElement('p');
-    text.textContent = message.text;
-
-    element.append(author, text);
-
-    if (
-      message.authorHandle === accountHandle() &&
-      Date.now() - message.createdAt <= 24 * 60 * 60 * 1000
-    ) {
-      const actions = document.createElement('div');
-      actions.className = 'post-actions';
-
-      const edit = document.createElement('button');
-      edit.textContent = 'Edit';
-      edit.onclick = () => {
-        const replacement = prompt('Edit message:', message.text);
-        if (replacement === null) return;
-
-        message.text = replacement.trim();
-        write(KEYS.groups, groups);
-        renderGroupChat();
-      };
-
-      const remove = document.createElement('button');
-      remove.textContent = 'Delete';
-      remove.onclick = () => {
-        if (!confirm('Are you sure? 😞')) return;
-
-        group.messages =
-          group.messages.filter(item => item !== message);
-
-        write(KEYS.groups, groups);
-        renderGroupChat();
-      };
-
-      actions.append(edit, remove);
-      element.append(actions);
-    }
-
-    container.append(element);
-  });
-}
-
-function renderGroups() {
-  const groups = read(KEYS.groups, []);
-  const container = $('groupList');
-
-  container.replaceChildren();
-
-  if (!groups.length) {
-    container.textContent = 'No groups.';
-    return;
-  }
-
-  groups.forEach(group => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'action';
-    button.textContent = group.name;
-    button.onclick = () => openGroupChat(group.id);
-    container.append(button);
-  });
-}
-
-$('signupTab').onclick = () => setAuthMode('signup');
-$('loginTab').onclick = () => setAuthMode('login');
-
-$('submitAuth').onclick = async () => {
-  try {
-    await submitAccount();
-  } catch (error) {
-    $('authStatus').textContent = error.message;
-  }
-};
-
-$('closeAuth').onclick = () => {
-  $('authModal').classList.remove('open');
-};
-
-$('accountButton').onclick = () => {
-  setAuthMode(authMode);
-  $('authModal').classList.add('open');
-};
-
-$('postButton').onclick = publishPost;
-
-$('photoButton').onclick = () => {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*,video/*,audio/*';
-  input.multiple = true;
-
-  input.onchange = async () => {
-    try {
-      pendingMedia = await readMedia(input.files);
-      $('photoButton').textContent =
-        pendingMedia.length
-          ? `Media (${pendingMedia.length})`
-          : 'Media';
-    } catch {
-      alert('That media could not be loaded.');
-    }
-  };
-
-  input.click();
-};
-
-$('editProfile').onclick = () => {
-  if (!accountHandle()) {
-    setAuthMode('signup');
-    $('authModal').classList.add('open');
-    return;
-  }
-
-  updateProfile();
-  $('profileModal').classList.add('open');
-};
-
-$('cancelProfile').onclick = () => {
-  $('profileModal').classList.remove('open');
-};
-
-$('saveProfile').onclick = async () => {
-  const account = read(KEYS.account);
-  if (!account) return;
-
-  const file = $('profilePicture').files?.[0];
-  let avatarUrl = $('profilePictureUrl').value.trim();
-
-  if (file) {
-    avatarUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
-
-  const profile = {
-    name: $('displayName').value.trim(),
-    bio: $('profileBio').value.trim(),
-    socialHandle: normalizeHandle($('socialUrl').value),
-    phone: $('profilePhone').value.trim(),
-    avatarUrl
-  };
-
-  account.profile = profile;
-
-  account.name = account.profile.name || account.name;
-  write(KEYS.account, account);
-
-  const accounts = read(KEYS.accounts, {});
-  accounts[account.handle] = account;
-  write(KEYS.accounts, accounts);
-
-  syncAccountToServer(account);
-  updateProfile();
-  $('profileModal').classList.remove('open');
-  alert('Profile saved.');
-};
-
-document.getElementById('musicToggle').onclick = async () => {
-  const music = $('backgroundMusic');
-  const button = $('musicToggle');
-
-  try {
-    music.load();
-
-    if (music.paused) {
-      music.muted = false;
-      music.volume = 1;
-      await music.play();
-      button.textContent = '❚❚';
-    } else {
-      music.pause();
-      button.textContent = '♪';
-    }
-  } catch (error) {
-    console.error('Music error:', error);
-    startMusicFallback(button);
-  }
-};
-
-function startMusicFallback(button) {
-  if (musicFallback) {
-    musicFallback.stop();
-    musicFallback = null;
-    button.textContent = '♪';
-    return;
-  }
-
-  const AudioContext = window.AudioContext || window.webkitAudioContext;
-  if (!AudioContext) {
-    alert('Audio is not supported by this browser.');
-    return;
-  }
-
-  const context = new AudioContext();
-  const gain = context.createGain();
-  gain.gain.value = 0.035;
-  gain.connect(context.destination);
-
-  const frequencies = [220, 277.18, 329.63, 440];
-  const oscillators = frequencies.map((frequency, index) => {
-    const oscillator = context.createOscillator();
-    const voiceGain = context.createGain();
-    oscillator.type = index % 2 ? 'triangle' : 'sine';
-    oscillator.frequency.value = frequency;
-    voiceGain.gain.value = index === 0 ? 0.7 : 0.25;
-    oscillator.connect(voiceGain);
-    voiceGain.connect(gain);
-    oscillator.start();
-    return oscillator;
-  });
-
-  musicFallback = {
-    stop() {
-      oscillators.forEach(oscillator => oscillator.stop());
-      context.close();
-    }
-  };
-  button.textContent = '❚❚';
-}
-
-$('search').oninput = searchHeaderAccounts;
-
-function openPublicProfile(handle) {
-  const accounts = read(KEYS.accounts, {});
-  const account = accounts[handle];
-
-  if (!account) return;
-
-  const profile = account.profile || {};
-
-  $('publicProfileName').textContent =
-    profile.name || account.name || `@${handle}`;
-
-  $('publicProfileHandle').textContent = `@${handle}`;
-  $('publicProfileAKA').textContent =
-    profile.socialHandle ? `AKA @${profile.socialHandle}` : '';
-  $('publicProfileAvatar').innerHTML = profile.avatarUrl
-    ? `<img src="${profile.avatarUrl}" alt="@${handle} profile picture">`
-    : '👤';
-  $('publicProfileAvatar').classList.toggle('clickable', Boolean(profile.avatarUrl));
-  $('publicProfileAvatar').onclick = profile.avatarUrl
-    ? () => {
-        openFullProfilePicture(profile.avatarUrl, handle);
-      }
-    : null;
-  $('publicProfileBio').textContent =
-    profile.bio || 'No bio yet.';
-  $('publicProfileModal').classList.add('open');
-
-  $('messageUser').onclick = () => {
-    const text = prompt(`Message @${handle}:`);
-    if (!text?.trim()) return;
-
-    const chats = read(KEYS.chats, []);
-    chats.push({
-      from: accountHandle(),
-      with: handle,
-      message: text.trim(),
-      createdAt: Date.now()
-    });
-    write(KEYS.chats, chats);
-    renderChats();
-    $('publicProfileModal').classList.remove('open');
-  };
-
-  $('callUser').onclick = () => {
-    $('publicProfileModal').classList.remove('open');
-    startVoiceCall(handle);
-  };
-}
-
-$('closePublicProfile').onclick = () => {
-  $('publicProfileModal').classList.remove('open');
-};
-
-function getFriends() {
-  const accounts = read(KEYS.accounts, {});
-  const current = accountHandle();
-  const friendHandles = read(KEYS.friends, {});
-  const accepted = friendHandles[current] || [];
-
-  return Object.values(accounts).filter(
-    account => account.handle !== current &&
-      accepted.includes(account.handle)
-  );
-}
-
-function getDiscoverableAccounts() {
-  const accounts = read(KEYS.accounts, {});
-  const current = accountHandle();
-  const friends = getFriends().map(account => account.handle);
-
-  return Object.values(accounts).filter(
-    account => account.handle !== current &&
-      !friends.includes(account.handle)
-  );
-}
-
-function renderFriendList() {
-  const container = $('friendList');
-  const friends = getFriends();
-  container.replaceChildren();
-
-  if (!friends.length) {
-    container.textContent = 'No friends yet.';
-    return;
-  }
-
-  friends.forEach(friend => {
-    const row = document.createElement('div');
-    row.className = 'friend-row';
-    const name = document.createElement('span');
-    name.textContent = `${friend.name || friend.handle} (@${friend.handle})`;
-    row.append(name);
-    container.append(row);
-  });
-}
-
-async function addFriend(handle) {
-  const current = accountHandle();
-  if (!current) {
-    alert('Create or log in to an account first.');
-    return;
-  }
-
-  handle = normalizeHandle(handle);
-  if (!handle) return;
-
-  await loadSharedAccounts();
-  const accounts = read(KEYS.accounts, {});
-  if (!accounts[handle]) {
-    alert(`No account named @${handle} exists on the server.`);
-    return;
-  }
-
-  const friendHandles = read(KEYS.friends, {});
-  const currentFriends = friendHandles[current] || [];
-  const theirFriends = friendHandles[handle] || [];
-
-  if (!currentFriends.includes(handle)) currentFriends.push(handle);
-  if (!theirFriends.includes(current)) theirFriends.push(current);
-
-  friendHandles[current] = currentFriends;
-  friendHandles[handle] = theirFriends;
-  write(KEYS.friends, friendHandles);
-
-  try {
-    await apiRequest('/api/friends', {
-      method: 'POST',
-      body: JSON.stringify({ from: current, to: handle })
-    });
-  } catch (error) {
-    console.warn('Could not sync friend:', error);
-    const message = `Could not add @${handle}: ${error.message}`;
-    setFriendStatus(message);
-    alert(message);
-    return;
-  }
-
-  await loadSharedAccounts();
-  renderFriends();
-  renderFriendList();
-}
-
-function similarityScore(value, query) {
-  const left = String(value || '').toLowerCase().replace(/^@/, '');
-  const right = String(query || '').toLowerCase().replace(/^@/, '');
-  if (!right) return 0;
-  if (left.includes(right)) return 1;
-
-  const matrix = Array.from({ length: left.length + 1 }, () =>
-    Array(right.length + 1).fill(0)
-  );
-
-  for (let i = 0; i <= left.length; i++) matrix[i][0] = i;
-  for (let j = 0; j <= right.length; j++) matrix[0][j] = j;
-
-  for (let i = 1; i <= left.length; i++) {
-    for (let j = 1; j <= right.length; j++) {
-      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
-      matrix[i][j] = Math.min(
-        matrix[i - 1][j] + 1,
-        matrix[i][j - 1] + 1,
-        matrix[i - 1][j - 1] + cost
-      );
-    }
-  }
-
-  const distance = matrix[left.length][right.length];
-  return 1 - distance / Math.max(left.length, right.length, 1);
-}
-
-function accountMatchScore(account, query) {
-  return Math.max(
-    similarityScore(account.name, query),
-    similarityScore(account.handle, query)
-  );
-}
-
-function searchHeaderAccounts() {
-  renderPosts();
-}
-
-function openFriends(mode) {
-  friendMode = mode;
-  selectedGroupMembers = [];
-
-  $('friendsTitle').textContent =
-    mode === 'call'
-      ? 'Call a friend'
-      : mode === 'chat'
-        ? 'Message a friend'
-        : mode === 'friend'
-          ? 'Find friends'
-          : 'Create a group';
-
-  $('groupMemberControls').classList.toggle('hidden', mode !== 'group');
-  $('friendSearch').value = '';
-  renderFriends();
-  $('friendsModal').classList.add('open');
-}
-
-async function refreshFindFriends() {
-  setFriendStatus('Refreshing shared accounts...');
-  await loadSharedAccounts();
-  await testFriendDiscovery();
-  openFriends('friend');
-}
-
-$('retrySharedData').onclick = async () => {
-  await loadSharedAccounts();
-  await loadSharedPosts();
-  await testFriendDiscovery();
-};
-$('changeApiServer').onclick = setApiServerUrl;
-
-function renderFriends() {
-  const container = $('friendsList');
-  const query = $('friendSearch').value.trim().toLowerCase().replace(/^@/, '');
-  const allFriends = getFriends();
-  const allAccounts = getDiscoverableAccounts();
-  const normalizeSearch = value =>
-    String(value || '')
-      .toLowerCase()
-      .replace(/^@/, '')
-      .replace(/[\s_-]+/g, '');
-  const normalizedQuery = normalizeSearch(query);
-  const friends = allFriends.filter(friend => {
-    const name = normalizeSearch(friend.name);
-    const handle = normalizeSearch(friend.handle);
-    return name.includes(normalizedQuery) ||
-      handle.includes(normalizedQuery) ||
-      similarityScore(friend.name, query) >= 0.45 ||
-      similarityScore(friend.handle, query) >= 0.45;
-  });
-  const discoverable = allAccounts.filter(friend => {
-    const name = normalizeSearch(friend.name);
-    const handle = normalizeSearch(friend.handle);
-    return name.includes(normalizedQuery) ||
-      handle.includes(normalizedQuery) ||
-      similarityScore(friend.name, query) >= 0.45 ||
-      similarityScore(friend.handle, query) >= 0.45;
-  });
-  const fuzzySuggestions = query
-    ? allAccounts
-        .map(friend => ({
-          friend,
-          score: accountMatchScore(friend, query)
-        }))
-        .filter(item => item.score >= 0.35)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 8)
-        .map(item => item.friend)
-    : [];
-
-  container.replaceChildren();
-
-  friends.forEach(friend => {
-    const row = document.createElement('div');
-    row.className = 'friend-row';
-
-    const name = document.createElement('span');
-    name.textContent = `${friend.name || friend.handle} (@${friend.handle})`;
-
-    const actions = document.createElement('div');
-    actions.className = 'friend-actions';
-
-    if (friendMode === 'group') {
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-
-      checkbox.onchange = () => {
-        selectedGroupMembers = checkbox.checked
-          ? [...selectedGroupMembers, friend.handle]
-          : selectedGroupMembers.filter(handle => handle !== friend.handle);
-      };
-
-      actions.append(checkbox);
-    } else {
-      const message = document.createElement('button');
-      message.className = 'action';
-      message.textContent = 'Message';
-
-      message.onclick = () => {
-        const text = prompt(`Message @${friend.handle}:`);
-        if (!text?.trim()) return;
-
-        const chats = read(KEYS.chats, []);
-        chats.push({
-          from: accountHandle(),
-          with: friend.handle,
-          message: text.trim(),
-          createdAt: Date.now()
-        });
-
-        write(KEYS.chats, chats);
-        renderChats();
-        $('friendsModal').classList.remove('open');
-      };
-
-      const call = document.createElement('button');
-      call.className = 'action';
-      call.textContent = '☎ Call';
-
-      call.onclick = () => {
-        $('friendsModal').classList.remove('open');
-        startVoiceCall(friend.handle);
-      };
-
-      if (friendMode === 'call') {
-        actions.append(call, message);
-      } else {
-        actions.append(message);
-      }
-    }
-
-    row.append(name, actions);
-    container.append(row);
-  });
-
-  if (discoverable.length) {
-    const heading = document.createElement('h3');
-    heading.textContent = 'Add friends';
-    container.append(heading);
-
-    discoverable.forEach(friend => {
-      const row = document.createElement('div');
-      row.className = 'friend-row';
-
-      const name = document.createElement('span');
-      name.textContent = `${friend.name || friend.handle} (@${friend.handle})`;
-
-      const add = document.createElement('button');
-      add.className = 'action primary';
-      add.textContent = 'Add friend';
-      add.onclick = () => addFriend(friend.handle);
-
-      row.append(name, add);
-      container.append(row);
-    });
-  }
-
-  const suggestions = fuzzySuggestions.filter(
-    friend => !discoverable.some(item => item.handle === friend.handle)
-  );
-
-  if (suggestions.length) {
-    const heading = document.createElement('h3');
-    heading.textContent = 'Did you mean';
-    container.append(heading);
-
-    suggestions.forEach(friend => {
-      const row = document.createElement('div');
-      row.className = 'friend-row';
-
-      const name = document.createElement('span');
-      name.textContent = `${friend.name || friend.handle} (@${friend.handle})`;
-
-      const add = document.createElement('button');
-      add.className = 'action';
-      add.textContent = 'Add friend';
-      add.onclick = () => addFriend(friend.handle);
-
-      row.append(name, add);
-      container.append(row);
-    });
-  }
-
-  if (!friends.length && !discoverable.length && !suggestions.length) {
-    container.textContent = query
-      ? 'No matching accounts found. Make sure your friend created an account and the backend is running.'
-      : 'No friends or accounts available yet. Make sure accounts are created on the running backend.';
+    pendingMedia = [];
+    $('postText').value = '';
+    $('photoButton').textContent = 'Media';
   }
 }
-
-$('friendSearch').oninput = renderFriends;
-
-$('callButton').onclick = () => openFriends('call');
-$('addChat').onclick = () => openFriends('chat');
-$('createGroup').onclick = () => openFriends('group');
-$('findFriends').onclick = refreshFindFriends;
-$('headerFindFriends').onclick = refreshFindFriends;
-$('browserAddFriend').onclick = () => {
-  const target = prompt("Friend's TikTok username or handle:");
-  if (!target?.trim()) return;
-  addFriend(target.trim().replace(/^@/, '').toLower());
-};
-
-$('closeFriends').onclick = () => {
-  $('friendsModal').classList.remove('open');
-};
-
-$('confirmCreateGroup').onclick = () => {
-  const name = $('groupName').value.trim();
-
-  if (!name) {
-    alert('Enter a group name.');
-    return;
-  }
-
-  if (!selectedGroupMembers.length) {
-    alert('Select at least one friend.');
-    return;
-  }
-
-  const groups = read(KEYS.groups, []);
-  const current = accountHandle();
-
-  groups.push({
-    id: crypto.randomUUID(),
-    name,
-    members: [current, ...selectedGroupMembers],
-    createdAt: Date.now()
-  });
-
-  write(KEYS.groups, groups);
-  renderGroups();
-  renderFriendList();
-
-  $('groupName').value = '';
-  $('friendsModal').classList.remove('open');
-};
-
-(() => {
-  renderGroups();
-  const intro = document.getElementById('intro');
-  const video = document.getElementById('introVideo');
-  const skip = document.getElementById('skip');
-  const sound = document.getElementById('introSound');
-  let introClosed = false;
-  let stallTimer; 
-
-  function closeIntro() {
-    if (introClosed) return;
-    introClosed = true;
-    clearTimeout(stallTimer);
-
-    try {
-      video?.pause();
-    } catch (error) {
-      console.error('Could not pause intro video:', error);
-    }
-
-    intro?.setAttribute('hidden', '');
-  }
-
-  if (skip) skip.onclick = closeIntro;
-  video?.addEventListener('ended', closeIntro);
-  video?.addEventListener('error', closeIntro);
-  video?.addEventListener('playing', () => clearTimeout(stallTimer));
-  video?.addEventListener('stalled', () => {
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(closeIntro, 2500);
-  });
-  video?.addEventListener('waiting', () => {
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(closeIntro, 2500);
-  });
-
-  if (sound) {
-    sound.onclick = async () => {
-      if (!video) return;
-
-      try {
-        video.muted = false;
-        video.volume = 1;
-        await video.play();
-        sound.hidden = true;
-      } catch (error) {
-        console.error('Intro sound failed:', error);
-        video.muted = true;
-      }
-    };
-  }
-
-  // Always remove the blocking overlay, even if the video stalls or is unsupported.
-  setTimeout(closeIntro, 5000);
-})();
-
-updateProfile();
-renderPosts();
-renderChats();
-renderGroups();
-renderFriendList();
-$('refreshFeed').onclick = loadSharedPosts;
-loadFeedOnAccountReady();
-setAuthMode('signup');
 </script>
 </body>
 </html>
