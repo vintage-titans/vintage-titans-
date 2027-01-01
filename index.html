@@ -476,23 +476,37 @@ async function apiRequest(url, options = {}) {
   const requestUrl = url.startsWith('http')
     ? url
     : `${API_BASE}${url.startsWith('/') ? url : `/${url}`}`;
-  const response = await fetch(requestUrl, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {})
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const response = await fetch(requestUrl, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      }
+    });
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(
+        body.error ||
+        `Server request failed (${response.status} ${response.statusText}).`
+      );
     }
-  });
 
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(
-      body.error ||
-      `Server request failed (${response.status} ${response.statusText}).`
-    );
+    return await response.json();
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw new Error('Server request timed out.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
   }
-
-  return response.json();
 }
 
 function makeId() {
@@ -718,22 +732,14 @@ function toggleGroupMember(handle) {
 async function openFriends(mode) {
   friendMode = mode;
   selectedGroupMembers = [];
-
-  $('friendsTitle').textContent =
-    mode === 'call'
-      ? 'Call a friend'
-      : mode === 'chat'
-        ? 'Message a friend'
-        : mode === 'friend'
-          ? 'Find friends'
-          : 'Create a group';
-
-  $('groupMemberControls').classList.toggle('hidden', mode !== 'group');
-  $('friendSearch').value = '';
   $('friendsModal').classList.add('open');
+  $('friendStatus').textContent = 'Loading accounts...';
 
-  await loadSharedAccounts();
-  renderFriends();
+  try {
+    await loadSharedAccounts();
+  } finally {
+    renderFriends();
+  }
 }
 
 async function publishPost() {
