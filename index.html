@@ -575,16 +575,29 @@ async function loadSharedAccounts() {
       localAccounts[account.handle] = account;
     });
     write(KEYS.accounts, localAccounts);
+
+    // Load the friend list for every account. This lets people see who follows
+    // them and offer a clear "Follow back" action.
+    const friendHandles = await Promise.all(
+      accounts.map(async account => {
+        try {
+          const handles = await apiRequest(
+            `/api/friends/${encodeURIComponent(account.handle)}`
+          );
+          return [account.handle, Array.isArray(handles) ? handles : []];
+        } catch {
+          return [account.handle, []];
+        }
+      })
+    );
+    const localFriends = read(KEYS.friends, {});
+    friendHandles.forEach(([handle, handles]) => {
+      localFriends[handle] = handles;
+    });
+    write(KEYS.friends, localFriends);
+
     sharedAccountsReady = true;
     setFriendStatus(`Loaded ${accounts.length} account(s).`);
-
-    const current = accountHandle();
-    if (current) {
-      const friendHandles = await apiRequest(`/api/friends/${encodeURIComponent(current)}`);
-      const localFriends = read(KEYS.friends, {});
-      localFriends[current] = friendHandles;
-      write(KEYS.friends, localFriends);
-    }
 
     renderFriends();
     renderFriendList();
