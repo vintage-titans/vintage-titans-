@@ -108,9 +108,54 @@ textarea{width:100%;min-height:80px;padding:10px;border-radius:6px}
   color: #eafcff;
 }
 .post-head{display:flex;gap:10px;align-items:center}
-.post-actions{display:flex;gap:6px;border-top:1px solid #ffffff20;padding-top:10px}
-.post-actions button{flex:1;border:0;background:transparent;color:#dff7ff}
-.post-media{width:100%;max-height:500px;margin:10px 0;object-fit:contain}
+.post-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  border-top: 1px solid #61d7ff55;
+  padding-top: 10px;
+}
+.post-actions button {
+  flex: 1;
+  min-width: 80px;
+  border: 0;
+  background: transparent;
+  color: #dff7ff;
+}
+.post-comments {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #61d7ff55;
+}
+.comment {
+  margin: 8px 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: #02081780;
+}
+.comment-author {
+  color: #effcff;
+  font-weight: bold;
+}
+.comment-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.comment-form input {
+  flex: 1;
+  padding: 8px;
+  border: 1px solid #61d7ff55;
+  background: #020817;
+  color: white;
+}
+.post-media {
+  width: 100%;
+  max-height: 500px;
+  margin-top: 10px;
+  object-fit: contain;
+}
 .sidebar h2{margin-top:0}
 .modal{position:fixed;inset:0;z-index:100;display:none;place-items:center;padding:20px;background:#000b}
 .modal.open{display:grid}
@@ -808,25 +853,40 @@ function escapeHtml(value) {
   return div.innerHTML;
 }
 
-$('submitAuth').onclick = () => {
+$('submitAuth').onclick = async () => {
   const name = $('authName').value.trim();
-  const handle = $('authTikTokUrl').value.trim();
+  const handleInput = $('authTikTokUrl').value.trim();
 
-  if (!name || !handle) {
+  if (!name || !handleInput) {
     $('authStatus').textContent = 'Enter a display name and username.';
     return;
   }
 
-  const account = {
-    name,
-    handle: handle.startsWith('@') ? handle : `@${handle}`
-  };
+  const handle = handleInput.startsWith('@')
+    ? handleInput
+    : `@${handleInput}`;
 
+  const account = { name, handle };
   write(KEYS.account, account);
+
+  const accounts = read(KEYS.accounts, {});
+  accounts[handle] = account;
+  write(KEYS.accounts, accounts);
+
+  try {
+    await apiRequest('/api/accounts', {
+      method: 'POST',
+      body: JSON.stringify(account)
+    });
+  } catch (error) {
+    console.warn('Account saved locally:', error);
+  }
+
   $('authModal').classList.remove('open');
   $('profileName').textContent = account.name;
   $('profileHandle').textContent = account.handle;
   $('postText').placeholder = 'Write a post...';
+  renderPosts();
 };
 
 $('postButton').onclick = publishPost;
