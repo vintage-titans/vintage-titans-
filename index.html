@@ -576,33 +576,20 @@ async function testFriendDiscovery() {
 async function loadSharedAccounts() {
   try {
     setFriendStatus('Loading accounts...');
-
-    const currentAccount = read(KEYS.account, null);
-    if (currentAccount?.handle) {
-      await apiRequest('/api/accounts', {
-        method: 'POST',
-        body: JSON.stringify(currentAccount)
-      });
-    }
-
     const accounts = await apiRequest('/api/accounts');
+
     if (!Array.isArray(accounts)) {
-      throw new Error('The server returned an invalid account list.');
+      throw new Error('Invalid account list.');
     }
 
     const localAccounts = read(KEYS.accounts, {});
     accounts.forEach(account => {
-      if (!localAccounts[account.handle]) {
-        localAccounts[account.handle] = account;
-      }
+      if (account?.handle) localAccounts[account.handle] = account;
     });
     write(KEYS.accounts, localAccounts);
 
     renderFriends();
-
-    setFriendStatus(
-      `Loaded ${accounts.length} account${accounts.length === 1 ? '' : 's'}.`
-    );
+    setFriendStatus(`Loaded ${accounts.length} account(s).`);
   } catch (error) {
     setFriendStatus(`Error loading accounts: ${error.message}`);
   }
@@ -744,18 +731,18 @@ async function openFriends(mode) {
 
 async function publishPost() {
   const text = $('postText').value.trim();
+  const account = read(KEYS.account);
 
-  if (!accountHandle()) {
+  if (!account?.handle) {
     $('authModal').classList.add('open');
     return;
   }
 
   if (!text && pendingMedia.length === 0) {
-    alert('Add text, a photo, a video, or audio.');
+    alert('Add text or media.');
     return;
   }
 
-  const account = read(KEYS.account);
   const post = {
     id: makeId(),
     authorName: account.name,
@@ -764,37 +751,88 @@ async function publishPost() {
     media: pendingMedia,
     comments: [],
     likes: [],
-    repostOf: null,
     createdAt: Date.now()
   };
 
-  const localPosts = read(KEYS.posts, []);
-  localPosts.push(post);
-  write(KEYS.posts, localPosts);
+  const posts = read(KEYS.posts, []);
+  posts.unshift(post);
+  write(KEYS.posts, posts);
+  pendingMedia = [];
+  $('postText').value = '';
   renderPosts();
+}
 
-  $('postButton').disabled = true;
-  $('postButton').textContent = 'Posting...';
-
+function read(key, fallback = null) {
   try {
-    await ensureAccountSynced();
-    const savedPost = await apiRequest('/api/posts', {
-      method: 'POST',
-      body: JSON.stringify(post)
-    });
-
-    post.id = savedPost.id || post.id;
-    await loadSharedPosts();
-  } catch (error) {
-    setFriendStatus(`Posted locally; server sharing failed: ${error.message}`);
-  } finally {
-    $('postButton').disabled = false;
-    $('postButton').textContent = 'Post';
-    pendingMedia = [];
-    $('postText').value = '';
-    $('photoButton').textContent = 'Media';
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : JSON.parse(value);
+  } catch {
+    return fallback;
   }
 }
+
+function write(key, value) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+function accountHandle() {
+  return read(KEYS.account)?.handle || '';
+}
+
+function renderPosts() {
+  const posts = read(KEYS.posts, []);
+  $('posts').innerHTML = '';
+
+  posts.forEach(post => {
+    const item = document.createElement('article');
+    item.className = 'post';
+    item.innerHTML = `
+      <div class="post-head">
+        <strong>${escapeHtml(post.authorName || post.authorHandle)}</strong>
+        <span class="handle">${escapeHtml(post.authorHandle || '')}</span>
+      </div>
+      <p>${escapeHtml(post.text || '')}</p>
+    `;
+    $('posts').appendChild(item);
+  });
+}
+
+function escapeHtml(value) {
+  const div = document.createElement('div');
+  div.textContent = String(value);
+  return div.innerHTML;
+}
+
+$('submitAuth').onclick = () => {
+  const name = $('authName').value.trim();
+  const handle = $('authTikTokUrl').value.trim();
+
+  if (!name || !handle) {
+    $('authStatus').textContent = 'Enter a display name and username.';
+    return;
+  }
+
+  const account = {
+    name,
+    handle: handle.startsWith('@') ? handle : `@${handle}`
+  };
+
+  write(KEYS.account, account);
+  $('authModal').classList.remove('open');
+  $('profileName').textContent = account.name;
+  $('profileHandle').textContent = account.handle;
+  $('postText').placeholder = 'Write a post...';
+};
+
+$('postButton').onclick = publishPost;
+$('headerFindFriends').onclick = () => openFriends('friend');
+$('findFriends').onclick = () => openFriends('friend');
+$('closeFriends').onclick = () => $('friendsModal').classList.remove('open');
+$('retrySharedData').onclick = loadSharedAccounts;
+$('refreshFeed').onclick = renderPosts;
+$('friendSearch').oninput = renderFriends;
+
+renderPosts();
 </script>
 </body>
 </html>
