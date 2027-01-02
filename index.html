@@ -101,6 +101,12 @@ textarea,input:not([type=file]){border:2px inset #61d7ff;background:#020817;colo
 textarea{width:100%;min-height:80px;padding:10px;border-radius:6px}
 .composer-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 .post{margin-top:14px}
+.post {
+  background: linear-gradient(135deg, #102949, #020817);
+  border: 2px ridge #61d7ff;
+  box-shadow: inset 1px 1px #ffffff55, 5px 5px #000b;
+  color: #eafcff;
+}
 .post-head{display:flex;gap:10px;align-items:center}
 .post-actions{display:flex;gap:6px;border-top:1px solid #ffffff20;padding-top:10px}
 .post-actions button{flex:1;border:0;background:transparent;color:#dff7ff}
@@ -389,7 +395,6 @@ input::placeholder {
     </label>
     <button class="action" id="browserAddFriend" type="button">Add friend by handle</button>
     <button class="action" id="retrySharedData" type="button">Refresh accounts</button>
-    <button class="action" id="changeApiServer" type="button">Change server</button>
     <div class="status" id="friendStatus">Checking accounts...</div>
     <div id="friendsList"></div>
     <div id="groupMemberControls" class="buttons hidden">
@@ -831,8 +836,54 @@ $('closeFriends').onclick = () => $('friendsModal').classList.remove('open');
 $('retrySharedData').onclick = loadSharedAccounts;
 $('refreshFeed').onclick = renderPosts;
 $('friendSearch').oninput = renderFriends;
+$('accountButton').onclick = () => {
+  $('authModal').classList.add('open');
+  $('authStatus').textContent = '';
+};
 
-renderPosts();
+$('closeAuth').onclick = () => {
+  $('authModal').classList.remove('open');
+};
+
+$('editProfile').onclick = () => {
+  const profile = read(KEYS.profile, {});
+  $('displayName').value = profile.name || accountHandle();
+  $('profileBio').value = profile.bio || '';
+  $('profileModal').classList.add('open');
+};
+
+$('cancelProfile').onclick = () => {
+  $('profileModal').classList.remove('open');
+};
+
+$('saveProfile').onclick = () => {
+  const account = read(KEYS.account);
+  if (!account) {
+    $('authModal').classList.add('open');
+    return;
+  }
+
+  const profile = {
+    name: $('displayName').value.trim() || account.name,
+    bio: $('profileBio').value.trim()
+  };
+
+  write(KEYS.profile, profile);
+  account.name = profile.name;
+  write(KEYS.account, account);
+
+  $('profileName').textContent = profile.name;
+  $('profileBioDisplay').textContent = profile.bio || 'No bio yet.';
+  $('profileModal').classList.remove('open');
+};
+
+$('introVideo').addEventListener('ended', () => {
+  $('intro').setAttribute('hidden', '');
+});
+
+$('introVideo').addEventListener('error', () => {
+  $('intro').setAttribute('hidden', '');
+});
 </script>
 </body>
 </html>
